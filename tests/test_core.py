@@ -1,6 +1,6 @@
 """
 核心函数单元测试
-覆盖：normalize_additive, compute_score_from_additives, check_drug_food_conflicts, parse_result
+覆盖：normalize_additive, compute_score_from_additives, parse_result
 """
 
 import json
@@ -24,16 +24,16 @@ from utils.api import (
     parse_result,
 )
 from utils.data import (
+    get_additive_matcher,
     get_additive_override_repository,
     get_additive_risk_repository,
-    load_gb2760_risk,
 )
 from utils.helpers import detect_device_type
 from utils.score import (
     C_LEVEL_DENSITY_PENALTY,
     _is_blocklisted,
-    check_drug_food_conflicts,
     compute_score_from_additives,
+    enrich_additive_levels,
     normalize_additive,
 )
 
@@ -167,29 +167,6 @@ class TestComputeScoreFromAdditives:
         assert score == 92
 
 
-class TestCheckDrugFoodConflicts:
-    """测试 check_drug_food_conflicts 函数"""
-
-    def test_no_drugs(self):
-        """无药物应返回空列表"""
-        ingredients = ["维生素C", "柠檬酸"]
-        user_drugs = []
-        result = check_drug_food_conflicts(ingredients, user_drugs)
-        assert result == []
-
-    def test_no_ingredients(self):
-        """无配料应返回空列表"""
-        ingredients = []
-        user_drugs = [{"id": "drug_001", "name": "阿司匹林"}]
-        result = check_drug_food_conflicts(ingredients, user_drugs)
-        assert result == []
-
-    def test_empty_inputs(self):
-        """空输入应返回空列表"""
-        result = check_drug_food_conflicts([], [])
-        assert result == []
-
-
 class TestParseResult:
     """测试 parse_result 函数"""
 
@@ -246,6 +223,31 @@ class TestParseResult:
         assert a["level"] == "B"
         assert a["status"] == "rated"
         assert a.get("note")
+
+
+class TestEnrichAdditiveLevels:
+    """测试 enrich_additive_levels 函数"""
+
+    def test_known_additive_filled(self):
+        """山梨酸钾应填充 level/status/canonical_name 等字段"""
+        additives = [{"name": "山梨酸钾"}]
+        out = enrich_additive_levels(additives)
+        assert out is additives  # 原地增强，返回同一列表
+        assert additives[0]["level"] == "B"
+        assert additives[0]["status"] == "rated"
+        assert additives[0].get("canonical_name")
+
+    def test_non_dict_item_skipped(self):
+        """非 dict 项应被跳过而不报错"""
+        additives = ["山梨酸钾", {"name": "柠檬酸"}]
+        out = enrich_additive_levels(additives)
+        assert out[0] == "山梨酸钾"
+        assert out[1]["level"] != "" or "level" in out[1]
+
+    def test_non_list_returns_as_is(self):
+        """非 list 输入应原样返回"""
+        assert enrich_additive_levels(None) is None
+        assert enrich_additive_levels({}) == {}
 
 
 class TestNormalizeModelOutput:
@@ -597,13 +599,6 @@ class TestDetectDeviceType:
 class TestDataLoading:
     """测试数据加载函数"""
 
-    def test_load_gb2760_risk(self):
-        """应成功加载 GB 2760 风险数据"""
-        risk_map = load_gb2760_risk()
-        assert isinstance(risk_map, dict)
-        # 应该包含一些常见添加剂
-        assert len(risk_map) > 0
-
     def test_load_drug_food_conflicts(self):
         """应成功加载药物-食物冲突数据"""
         from utils.data import _CONFLICTS_PATH, _load_json
@@ -872,6 +867,10 @@ class TestAdditiveMatcher:
         """未匹配名称默认 B 级"""
         level, _, _ = self._matcher().classify("某种未知合成物")
         assert level == "B"
+
+    def test_get_additive_matcher_shared_instance(self):
+        """get_additive_matcher() 多次调用应返回同一缓存实例"""
+        assert get_additive_matcher() is get_additive_matcher()
 
     def test_unknown_match_returns_unmatched_and_empty_level(self):
         """match() 对未匹配项应返回 UNMATCHED 和空 level"""

@@ -1,5 +1,43 @@
 # 变更日志
 
+## v0.10.30 - 2026-08-14
+
+### 历史记录封装为 HistoryStore（无功能变更）
+
+- **`utils/history.py`**：新增 `HistoryStore` 类，收敛 summary/full 双通道读写（路径拼接、`@st.cache_data` 缓存、最近 N 条截断、`.clear()` 共用一套逻辑）；`session_id` 为 None 表示当前会话、固定传入表示固定会话（未来存储切换的接缝）。对外公开函数签名保持不变，委托给模块级 `_store` 实例
+- **文件命名**：沿用既有 `history_<sid>.json` / `history_full_<sid>.json`，历史数据不丢失
+- **测试**：`tests/test_history.py` 新增 `TestHistoryStore`（3 项：固定会话隔离、recent 取最近、clear 刷新缓存）
+- **验证**：`py_compile` 通过；`pytest` 177 项通过（新增 3 项）
+
+## v0.10.29 - 2026-08-14
+
+### 拆分 api.py：模型归一化与本地评分解耦（无功能变更）
+
+- **`utils/score.py`**：新增 `enrich_additive_levels(additives)` 纯函数，将 GB 2760 匹配循环从 `parse_result` 中提取为独立模块接口，`__all__` 同步新增该条目
+- **`utils/api.py`**：`parse_result` 委托 `enrich_additive_levels()` 做添加剂等级填充，删除 `get_additive_matcher` import（不再直接依赖匹配器）
+- **测试**：`tests/test_core.py` 新增 `TestEnrichAdditiveLevels`（3 项：已知添加剂填充、非 dict 跳过、非 list 原样返回），清理 import
+- **验证**：`py_compile` 通过；`pytest` 174 项通过（新增 3 项）
+
+## v0.10.28 - 2026-08-14
+
+### 清除死代码（无功能变更）
+
+- **`utils/score.py`**：删除 `check_drug_food_conflicts()`（已由 `HealthWarningEngine` 取代的兼容接口），同步移除 `__all__` 条目与不再使用的 `load_health_data` import
+- **`utils/data.py`**：删除 `load_gb2760_risk()`（兼容旧接口的冗余加载器），`get_additive_override_repository()` 仍由 `get_additive_matcher()` 使用故保留
+- **测试**：`tests/test_core.py` 删除 `TestCheckDrugFoodConflicts`（3 项）与 `test_load_gb2760_risk`（1 项），清理对应 import 与模块 docstring
+- **验证**：`py_compile` 通过；`pytest` 171 项通过（较上一版减少 4 项死代码测试）
+
+## v0.10.27 - 2026-08-14
+
+### 架构深化：统一 AdditiveMatcher 实例化（无功能变更）
+
+- **`utils/data.py`**：新增 `get_additive_matcher()` 工厂（`@st.cache_resource`，进程级单例），统一装配 `get_additive_risk_repository()` + `get_additive_override_repository()`
+- **`utils/score.py`**：模块级 `_MATCHER` 改为 `_MATCHER = get_additive_matcher()` 别名，删除不再用的仓库 import
+- **`pages/result.py`**：`_analyze_warnings` 改调 `get_additive_matcher()`，删除 `AdditiveMatcher` 与两个仓库的 import
+- **`utils/api.py`**：`parse_result` 改调 `get_additive_matcher()`，清理顶层 import（`_harvest_additives_from_text` 内局部 import 保留）
+- **测试**：`tests/test_core.py` 新增 `TestAdditiveMatcher::test_get_additive_matcher_shared_instance`（断言多次调用返回同一缓存实例）
+- **验证**：`py_compile` 通过；`pytest` 175 项通过（新增 1 项）
+
 ## v0.10.26 - 2026-08-14
 
 ### 代码重构：抽离重复逻辑（无功能变更）

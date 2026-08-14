@@ -12,14 +12,11 @@ import requests
 import streamlit as st
 from PIL import Image
 
-from services.additive_matcher import AdditiveMatcher, _clean_name
-from utils.data import (
-    get_additive_override_repository,
-    get_additive_risk_repository,
-)
+from services.additive_matcher import _clean_name
 from utils.score import (
     _is_blocklisted,
     compute_score_from_additives,
+    enrich_additive_levels,
 )
 
 logger = logging.getLogger("ai-food-scanner")
@@ -759,28 +756,9 @@ def parse_result(raw, health_groups=None):
     if result.get("type") == "food":
         additives = result.get("additives", [])
         if isinstance(additives, list):
-            matcher = AdditiveMatcher(
-                get_additive_risk_repository(),
-                get_additive_override_repository(),
-            )
-            for a in additives:
-                if isinstance(a, dict) and a.get("name"):
-                    # 必须写入 status，否则 UI 默认 pending → 误显示「待确认」
-                    m = matcher.match(a["name"])
-                    a["level"] = m.level
-                    a["status"] = m.status.value
-                    a["canonical_name"] = m.canonical_name
-                    a["cns"] = m.cns
-                    a["function"] = m.function
-                    if m.ins and not a.get("code"):
-                        a["code"] = m.ins
-                    if m.ins:
-                        a["ins"] = m.ins
-                    if m.note:
-                        a["note"] = m.note
-            result["additives"] = additives
+            result["additives"] = enrich_additive_levels(additives)
             result["score"] = compute_score_from_additives(
-                additives, health_groups or []
+                result["additives"], health_groups or []
             )
         # advice 兜底：若为空或包含禁用词，用本地模板替换
         advice = str(result.get("advice", "")).strip()

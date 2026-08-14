@@ -2,7 +2,7 @@
 
 > 老人打开手机，拍照配料表，**3 秒内语音读出**配料风险，帮助看懂包装上的添加剂。
 
-![版本](https://img.shields.io/badge/version-0.10.26-blue) ![Python](https://img.shields.io/badge/Python-3.10%2B-green) ![Streamlit](https://img.shields.io/badge/Streamlit-1.58-red) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
+![版本](https://img.shields.io/badge/version-0.10.30-blue) ![Python](https://img.shields.io/badge/Python-3.10%2B-green) ![Streamlit](https://img.shields.io/badge/Streamlit-1.58-red) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
 **公开体验地址**：https://gongyijie85-ai-food-scanner-app-w4mpmt.streamlit.app/
 
@@ -42,6 +42,10 @@
 
 ## 最新更新
 
+- **v0.10.30（2026-08-14）**：历史记录封装为 `HistoryStore`（无功能变更）。`utils/history.py` 新增 `HistoryStore` 类，收敛 summary/full 双通道读写（路径拼接、`@st.cache_data` 缓存、最近 N 条截断、`.clear()` 全部下沉进类内）；公开函数签名不变，文件命名沿用（历史数据不丢失）。`pytest` 177 项通过。
+- **v0.10.29（2026-08-14）**：拆分 api.py（无功能变更）。`utils/score.py` 新增 `enrich_additive_levels()` 纯函数，`parse_result` 委托它做 GB 2760 等级填充，api.py 不再直接依赖匹配器。`pytest` 174 项通过。
+- **v0.10.28（2026-08-14）**：清除死代码（无功能变更）。删除 `check_drug_food_conflicts()` 与 `load_gb2760_risk()`（已被 `HealthWarningEngine` 取代），同步清理对应测试与 import。`pytest` 171 项通过。
+- **v0.10.27（2026-08-14）**：统一 AdditiveMatcher 实例化（无功能变更）。`utils/data.py` 新增 `get_additive_matcher()` 工厂（`@st.cache_resource` 进程级单例），score/result/api 三处统一改调工厂。`pytest` 175 项通过。
 - **v0.10.26（2026-08-14）**：代码重构，抽离重复逻辑（无功能变更）。`health_warning_engine.py` 新增 `_first_kw_hit()` 统一三处关键词命中判断；`result.py` 抽取 `_render_supplement_layout()` 及 10 组保健食品卡片辅助函数，统一桌面/移动渲染。
 - **v0.10.23（2026-08-03）**：修「待确认」误标、分数滚动动画、edge-tts 自然女声、首页/扫描/结果使用指引。
 - **v0.10.22（2026-07-25）**：修复手机/微信语音无声：听结果与播报在同一点击手势内完成；微信内提示改用系统浏览器打开。

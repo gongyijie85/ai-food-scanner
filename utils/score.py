@@ -2,13 +2,11 @@
 
 from services.additive_matcher import (
     _is_blocklisted,
-    AdditiveMatcher,
     is_supplement_excipient,
     MatchStatus,
 )
 from utils.data import (
-    get_additive_override_repository,
-    get_additive_risk_repository,
+    get_additive_matcher,
     load_health_data,
 )
 
@@ -20,9 +18,7 @@ C_LEVEL_DENSITY_PENALTY = 5
 C_LEVEL_DENSITY_THRESHOLD = 3
 
 # 模块级单一实例，避免每次评分都重复加载 GB 2760 数据
-_MATCHER = AdditiveMatcher(
-    get_additive_risk_repository(), get_additive_override_repository()
-)
+_MATCHER = get_additive_matcher()
 
 
 def normalize_additive(name):
@@ -61,50 +57,36 @@ def compute_score_from_additives(additives, health_groups=None):
     return max(0, min(100, score))
 
 
-def check_drug_food_conflicts(ingredients_list, user_drugs):
-    """根据用户当前用药和识别到的配料，检测药物-食物冲突.
+def enrich_additive_levels(additives):
+    """按 GB 2760 库为添加剂列表填充 level/status 等匹配字段（原地增强）.
 
-    user_drugs: 用户在健康档案中选择的药物列表，每项为 dict 含 id 和 name.
-    返回冲突列表: [{drug, food, severity, description, recommendation, source}].
-
-    注意：此函数保留为兼容接口，新代码建议直接使用 HealthWarningEngine。
+    返回：增强后的添加剂列表（未匹配项保留原样），便于链式调用。
     """
-    if not user_drugs or not ingredients_list:
-        return []
-    user_drug_ids = {d.get("id") for d in user_drugs if d.get("id")}
-    if not user_drug_ids:
-        return []
-
-    conflicts = []
-    health_data = load_health_data()
-    for c in health_data.get("conflicts", []):
-        if c.get("drug_id") not in user_drug_ids:
+    if not isinstance(additives, list):
+        return additives
+    for a in additives:
+        if not (isinstance(a, dict) and a.get("name")):
             continue
-        # 检查配料中是否包含冲突食物关键词
-        for ing in ingredients_list:
-            ing_str = str(ing)
-            for fk in c.get("food_keywords", []):
-                if fk in ing_str:
-                    conflicts.append(
-                        {
-                            "drug": c.get("drug_name", ""),
-                            "food": ing_str,
-                            "matched_keyword": fk,
-                            "severity": c.get("severity", "medium"),
-                            "description": c.get("description", ""),
-                            "recommendation": c.get("recommendation", ""),
-                            "mechanism": c.get("mechanism", ""),
-                            "source": c.get("source", ""),
-                        }
-                    )
-                    break  # 每个冲突只算一次
-    return conflicts
+        # 必须写入 status，否则 UI 默认 pending → 误显示「待确认」
+        m = _MATCHER.match(a["name"])
+        a["level"] = m.level
+        a["status"] = m.status.value
+        a["canonical_name"] = m.canonical_name
+        a["cns"] = m.cns
+        a["function"] = m.function
+        if m.ins and not a.get("code"):
+            a["code"] = m.ins
+        if m.ins:
+            a["ins"] = m.ins
+        if m.note:
+            a["note"] = m.note
+    return additives
 
 
 # 保留从 services.additive_matcher 导入的别名，兼容现有测试和调用方
 __all__ = [
     "compute_score_from_additives",
-    "check_drug_food_conflicts",
+    "enrich_additive_levels",
     "normalize_additive",
     "_is_blocklisted",
     "is_supplement_excipient",

@@ -9,6 +9,7 @@ from repositories.additive_risk import (
     CsvAdditiveRiskRepository,
     SqliteAdditiveRepository,
 )
+from services.additive_matcher import AdditiveMatcher
 
 # 项目根目录
 _BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -65,17 +66,9 @@ def get_additive_override_repository():
 
 
 @st.cache_resource
-def load_gb2760_risk():
-    """加载 GB 2760 添加剂风险覆盖表，返回 dict[中文名] -> {level, warnings, note}.
-
-    保留此函数以兼容现有调用方；数据来自应用自定义覆盖表，不再包含 ADI。
-    """
-    repo = get_additive_override_repository()
-    return {
-        name: {
-            "level": risk.level,
-            "warnings": risk.warnings,
-            "note": risk.note,
-        }
-        for name, risk in repo.to_dict().items()
-    }
+def get_additive_matcher():
+    """返回共享 AdditiveMatcher 实例（GB 2760 + 覆盖表，进程级缓存一次）."""
+    return AdditiveMatcher(
+        get_additive_risk_repository(),
+        get_additive_override_repository(),
+    )

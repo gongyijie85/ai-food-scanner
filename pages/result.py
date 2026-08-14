@@ -14,11 +14,9 @@ from components import (
     voice_control_panel,
 )
 from components.user_guide import render_user_guide
-from services.additive_matcher import AdditiveMatcher
 from services.health_warning_engine import HealthWarningEngine
 from utils.data import (
-    get_additive_override_repository,
-    get_additive_risk_repository,
+    get_additive_matcher,
     load_health_data,
 )
 from utils.helpers import detect_device_type, switch_page
@@ -48,9 +46,7 @@ def _analyze_warnings(result):
     profile = _build_health_profile()
     if not profile:
         return []
-    matcher = AdditiveMatcher(
-        get_additive_risk_repository(), get_additive_override_repository()
-    )
+    matcher = get_additive_matcher()
     health_data = load_health_data()
     engine = HealthWarningEngine(
         matcher,

@@ -2,7 +2,11 @@
 
 按浏览器会话隔离：每个会话拥有独立的 history_<session_id>.json /
 history_full_<session_id>.json 文件，避免 Streamlit Cloud 等多用户共享部署下
-不同用户看到彼此的识别历史。对外公开函数签名保持不变，调用方无需改动。
+不同用户看到彼此的识别历史。
+
+内部实现收敛为 HistoryStore 类（封装路径拼接、@st.cache_data 缓存与最近 N 条
+截断，summary/full 双通道共用一套读写逻辑）；对外公开函数签名保持不变，
+委托给模块级 HistoryStore 实例，调用方无需改动。
 """
 
 import json
@@ -18,6 +22,9 @@ from utils.data import _DATA_DIR
 _HISTORY_MAX = 50
 _HISTORY_FULL_MAX = 50
 
+# 双通道标识：summary = 摘要记录，full = 完整快照
+_CHANNELS = ("summary", "full")
+
 
 def _get_session_id() -> str:
     """获取当前浏览器会话的稳定标识，用于隔离每个会话的历史记录文件."""
@@ -26,25 +33,102 @@ def _get_session_id() -> str:
     return st.session_state["history_session_id"]
 
 
-def _history_path(session_id: str) -> str:
-    """返回指定会话的历史记录摘要文件路径."""
-    return os.path.join(_DATA_DIR, f"history_{session_id}.json")
-
-
-def _history_full_path(session_id: str) -> str:
-    """返回指定会话的完整历史快照文件路径."""
-    return os.path.join(_DATA_DIR, f"history_full_{session_id}.json")
+def _channel_path(name: str, session_id: str) -> str:
+    """返回指定会话指定通道的 JSON 文件路径（沿用既有命名，历史数据不丢失）."""
+    prefix = "history" if name == "summary" else "history_full"
+    return os.path.join(_DATA_DIR, f"{prefix}_{session_id}.json")
 
 
 @st.cache_data(ttl=300)
-def _load_history_for_session(session_id: str):
-    """读取指定会话的历史记录 JSON，返回 list[dict]."""
+def _load_list(name: str, session_id: str):
+    """读取指定会话指定通道的 JSON 列表，缺失/损坏返回空列表."""
     try:
-        with open(_history_path(session_id), encoding="utf-8") as f:
+        with open(_channel_path(name, session_id), encoding="utf-8") as f:
             data = json.load(f)
         return data if isinstance(data, list) else []
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         return []
+
+
+class HistoryStore:
+    """按会话隔离的双通道历史存储（summary 摘要 + full 完整快照）.
+
+    session_id 固定传入时读写固定会话；为 None 时代表「当前浏览器会话」，
+    每次操作实时解析，便于测试中切换会话。当前仅 JSON 一种存储，
+    本类即未来切换存储（如 SQLite）的接缝。
+    """
+
+    def __init__(self, session_id: str | None = None):
+        self._fixed_session_id = session_id
+
+    def _sid(self) -> str:
+        return self._fixed_session_id if self._fixed_session_id is not None else _get_session_id()
+
+    def load_summary(self):
+        """读取本会话的摘要历史记录，返回 list[dict]."""
+        return _load_list("summary", self._sid())
+
+    def load_full(self):
+        """读取本会话的完整历史快照."""
+        return _load_list("full", self._sid())
+
+    def save_summary(self, record):
+        """追加一条摘要记录，保留最近 _HISTORY_MAX 条（写入失败静默忽略）."""
+        self._save_channel("summary", record, _HISTORY_MAX)
+
+    def save_full(self, result):
+        """保存一条完整快照，保留最近 _HISTORY_FULL_MAX 条（写入失败静默忽略）."""
+        self._save_channel("full", result, _HISTORY_FULL_MAX)
+
+    def _save_channel(self, name: str, item, max_items: int):
+        """追加 item 到指定通道并截断到最近 max_items 条，随后清除本会话缓存."""
+        try:
+            items = _load_list(name, self._sid())
+            items = [item] + list(items)
+            items = items[:max_items]
+            os.makedirs(_DATA_DIR, exist_ok=True)  # 兜底确保 data 目录存在
+            with open(_channel_path(name, self._sid()), "w", encoding="utf-8") as f:
+                json.dump(items, f, ensure_ascii=False, indent=2)
+            # 写入后清除本会话缓存，确保展示侧立即刷新
+            _load_list.clear(name, self._sid())
+        except OSError:
+            # 写入失败不阻断主流程
+            pass
+
+    def recent(self, n: int = 3):
+        """返回最近 n 条摘要记录."""
+        return self.load_summary()[:n]
+
+    def add(self, result, default_engine="未知"):
+        """识别成功后保存一条摘要记录 + 完整快照（隐私保护，不存图片）."""
+        from utils.result_presentation import build_result_presentation
+
+        pres = build_result_presentation(result if isinstance(result, dict) else {})
+        needs = pres.tone in ("caution", "danger") or pres.recognition_state in (
+            "partial",
+            "unconfirmed",
+        )
+        record = {
+            "timestamp": datetime.now().isoformat(timespec="seconds"),
+            "product_name": result.get("product_name", "未知"),
+            "score": result.get("score", 0),
+            "type": str(result.get("type", "food")),
+            "additives_count": len(result.get("additives", [])),
+            "engine": result.get("engine", default_engine),
+            "needs_attention": needs,
+            "attention_tone": pres.tone,
+            "recognition_state": pres.recognition_state,
+        }
+        self.save_summary(record)
+        self.save_full(result)
+
+    def clear(self):
+        """清除双通道全部缓存（供 app.py 演示模式重置；行为等同旧版 .clear()）."""
+        _load_list.clear()
+
+
+# 模块级共享存储实例（当前会话），以下函数为历史稳定接口，委托给 HistoryStore
+_store = HistoryStore()
 
 
 def load_history():
@@ -53,12 +137,11 @@ def load_history():
     文件不存在或损坏时返回空列表，不抛异常（初赛版本：刷新不丢失）。
     每条记录字段：timestamp, product_name, score, type(food/supplement), additives_count。
     """
-    return _load_history_for_session(_get_session_id())
+    return _store.load_summary()
 
 
-# 公开包装函数需要暴露 .clear()，供 app.py 演示模式(?demo=1)重置缓存使用；
-# 委托给底层被 @st.cache_data 装饰的函数。
-load_history.clear = _load_history_for_session.clear
+# 公开包装函数需要暴露 .clear()，供 app.py 演示模式(?demo=1)重置缓存使用
+load_history.clear = _store.clear
 
 
 def save_history(record):
@@ -67,54 +150,21 @@ def save_history(record):
     record: dict，至少包含 timestamp/product_name/score/type/additives_count。
     异常时静默忽略（写入失败不阻断识别主流程）。
     """
-    session_id = _get_session_id()
-    try:
-        history = _load_history_for_session(session_id)
-        history = [record] + list(history)
-        history = history[:_HISTORY_MAX]  # 截断到最近 50 条
-        os.makedirs(_DATA_DIR, exist_ok=True)  # 兜底确保 data 目录存在
-        with open(_history_path(session_id), "w", encoding="utf-8") as f:
-            json.dump(history, f, ensure_ascii=False, indent=2)
-        # 写入后清除当前会话的缓存，确保展示侧立即刷新（仅清除本会话，不影响其他会话）
-        _load_history_for_session.clear(session_id)
-    except OSError:
-        # 写入失败不阻断主流程
-        pass
-
-
-@st.cache_data(ttl=300)
-def _load_history_full_for_session(session_id: str):
-    """读取指定会话的完整历史快照."""
-    try:
-        with open(_history_full_path(session_id), encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, list) else []
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        return []
+    _store.save_summary(record)
 
 
 def load_history_full():
     """读取当前会话的完整历史快照."""
-    return _load_history_full_for_session(_get_session_id())
+    return _store.load_full()
 
 
-# 同上：暴露 .clear() 供 app.py 演示模式重置缓存使用。
-load_history_full.clear = _load_history_full_for_session.clear
+# 同上：暴露 .clear() 供 app.py 演示模式重置缓存使用
+load_history_full.clear = _store.clear
 
 
 def save_history_full(result):
     """保存完整识别结果快照到当前会话，最多 _HISTORY_FULL_MAX 条."""
-    session_id = _get_session_id()
-    try:
-        history = _load_history_full_for_session(session_id)
-        history = [result] + list(history)
-        history = history[:_HISTORY_FULL_MAX]
-        os.makedirs(_DATA_DIR, exist_ok=True)
-        with open(_history_full_path(session_id), "w", encoding="utf-8") as f:
-            json.dump(history, f, ensure_ascii=False, indent=2)
-        _load_history_full_for_session.clear(session_id)
-    except OSError:
-        pass
+    _store.save_full(result)
 
 
 def add_history(result, default_engine="未知"):
@@ -123,27 +173,7 @@ def add_history(result, default_engine="未知"):
     不保存图片数据（隐私保护，已在 Phase 0 确认）。
     摘要带 needs_attention / attention_tone，列表不再依赖分数叙事。
     """
-    from utils.result_presentation import build_result_presentation
-
-    pres = build_result_presentation(result if isinstance(result, dict) else {})
-    needs = pres.tone in ("caution", "danger") or pres.recognition_state in (
-        "partial",
-        "unconfirmed",
-    )
-    record = {
-        "timestamp": datetime.now().isoformat(timespec="seconds"),
-        "product_name": result.get("product_name", "未知"),
-        "score": result.get("score", 0),
-        "type": str(result.get("type", "food")),
-        "additives_count": len(result.get("additives", [])),
-        "engine": result.get("engine", default_engine),
-        "needs_attention": needs,
-        "attention_tone": pres.tone,
-        "recognition_state": pres.recognition_state,
-    }
-    save_history(record)
-    # 保存完整识别快照供详情页使用
-    save_history_full(result)
+    _store.add(result, default_engine)
 
 
 def show_history(switch_page_func, safe_func, max_items: int = 3):
