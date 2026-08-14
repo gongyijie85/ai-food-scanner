@@ -1,0 +1,10 @@
+{
+  "image": "test_label.jpg",
+  "source": "示例饼干配料表（合成样例）",
+  "gt_ocr_text": "配料：小麦粉、白砂糖、植物油、食用盐、乳粉、食品添加剂（膨松剂、食用香精）、碳酸氢钠、焦亚硫酸钠",
+  "gt_ingredients": ["小麦粉", "白砂糖", "植物油", "食用盐", "乳粉", "碳酸氢钠", "焦亚硫酸钠"],
+  "gt_additives": ["碳酸氢钠", "焦亚硫酸钠"],
+  "difficulty_auto": 0,
+  "difficulty_label": "easy",
+  "note": "合成样例，白底清晰，用于流程验证"
+}
