@@ -1,7 +1,7 @@
 """健康风险提示引擎：统一生成药物冲突、过敏原、人群敏感、原料风险警告."""
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 from services.additive_matcher import AdditiveMatcher, MatchStatus
 
@@ -152,24 +152,23 @@ class HealthWarningEngine:
         for c in self.conflicts:
             if c.get("drug_id") not in user_drug_ids:
                 continue
-            for ing in ingredients:
-                ing_str = str(ing)
-                for fk in c.get("food_keywords", []):
-                    if fk in ing_str:
-                        recommendation = c.get("recommendation", "请咨询医生或药师")
-                        warnings.append(
-                            HealthWarning(
-                                category="drug_conflict",
-                                severity=c.get("severity", "medium"),
-                                title="您吃的药可能与这种食物有冲突",
-                                description=f"{c.get('drug_name', '')} 与 {fk} "
-                                f"可能存在相互作用：{c.get('description', '')} "
-                                f"建议：{recommendation}。"
-                                f"请勿自行停药或改变饮食，请先咨询医生或药师。",
-                                unconfirmed=ing_str in unconfirmed,
-                            )
-                        )
-                        break  # 每个冲突只算一次
+            hit = self._first_kw_hit(ingredients, c.get("food_keywords", []))
+            if hit is None:
+                continue
+            ing_str, fk = hit  # 每个冲突只算一次（取首个命中配料与关键词）
+            recommendation = c.get("recommendation", "请咨询医生或药师")
+            warnings.append(
+                HealthWarning(
+                    category="drug_conflict",
+                    severity=c.get("severity", "medium"),
+                    title="您吃的药可能与这种食物有冲突",
+                    description=f"{c.get('drug_name', '')} 与 {fk} "
+                    f"可能存在相互作用：{c.get('description', '')} "
+                    f"建议：{recommendation}。"
+                    f"请勿自行停药或改变饮食，请先咨询医生或药师。",
+                    unconfirmed=ing_str in unconfirmed,
+                )
+            )
         return warnings
 
     def _check_allergens(self, result: Dict, profile: Dict) -> List[HealthWarning]:
@@ -202,7 +201,7 @@ class HealthWarningEngine:
 
             hit = False
             for cand in candidates:
-                if any(kw in cand for kw in keywords):
+                if self._first_kw_hit([cand], keywords) is not None:
                     hit = True
                     if cand not in unconfirmed:
                         any_confirmed_match = True
@@ -296,14 +295,24 @@ class HealthWarningEngine:
         return warnings
 
     @staticmethod
+    def _first_kw_hit(candidates: Sequence[Any], keywords: Sequence[str]):
+        """返回首个命中 (候选文本, 关键词)；无命中返回 None.
+
+        供药物冲突 / 过敏原 / 原料风险三处共享的“候选集命中关键词”核心判断。
+        """
+        for cand in candidates:
+            s = str(cand)
+            for kw in keywords or []:
+                if kw in s:
+                    return s, kw
+        return None
+
+    @staticmethod
     def _match_ingredient_rule(ingredients: Sequence[str], rule: Dict) -> bool:
         """判断配料列表是否命中某条原料风险规则."""
         limit = rule.get("position_limit")
         candidates = ingredients if limit is None else ingredients[:limit]
-        keywords = rule.get("keywords", [])
-        for ing in candidates:
-            ing_str = str(ing)
-            for kw in keywords:
-                if kw in ing_str:
-                    return True
-        return False
+        return (
+            HealthWarningEngine._first_kw_hit(candidates, rule.get("keywords", []))
+            is not None
+        )

@@ -1,5 +1,16 @@
 # 变更日志
 
+## v0.10.26 - 2026-08-14
+
+### 代码重构：抽离重复逻辑（无功能变更）
+
+- **`services/health_warning_engine.py`**：新增静态方法 `_first_kw_hit()`，统一「候选集命中关键词」判断
+  - `_check_drug_conflicts` / `_check_allergens` / `_match_ingredient_rule` 三处关键词命中循环全部改为调用该方法，消除重复
+- **`pages/result.py`**：重构 `render_supplement_page` 保健食品结果页
+  - 抽取 `_render_supplement_layout()` 统一桌面双栏 / 移动单栏的渲染顺序
+  - 抽取 `_supplement_summary_card()` / `_supplement_approval_card()` / `_supplement_functional_card()` / `_supplement_ingredients_expander()` / `_supplement_health_claims_card()` / `_supplement_suitable_card()` / `_supplement_unsuitable_card()` / `_supplement_usage_card()` / `_render_supplement_voice()` / `_render_supplement_buttons()` 等辅助函数，消除桌面 / 移动重复卡片
+- **验证**：`py_compile` 通过；`pytest tests/test_health_warning_engine.py` 7 项通过
+
 ## v0.10.25 - 2026-07-30
 
 ### 修复 Agnes 降级备用完全失效（域名/模型名/鉴权头三处过期）

@@ -280,19 +280,171 @@ def render_food_page(result):
                 switch_page("home")
 
 
-def render_supplement_page(result):
-    """保健食品结果页：根据设备类型自适应渲染."""
-    product_name = result.get("product_name", "未知")
+def _supplement_summary_card(summary: str) -> None:
+    """产品摘要卡片（无内容则不渲染）."""
+    if not summary:
+        return
+    st.markdown(
+        f"<div class='result-card'><div class='result-card-title'>📝 产品摘要</div><p>{_safe(summary)}</p></div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _supplement_approval_card(approval_no: str) -> None:
+    """批准文号卡片."""
+    if not approval_no or approval_no == "未显示":
+        return
+    st.markdown(
+        f"<div class='result-card'><div class='result-card-title'>📋 批准文号</div>"
+        f"<p><code>{_safe(approval_no)}</code></p></div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _supplement_functional_card(functional) -> None:
+    """标志性成分卡片."""
+    if not functional:
+        return
+    items = "".join(
+        f"<li style='margin:6px 0;'>{_safe(item)}</li>" for item in functional
+    )
+    st.markdown(
+        f"<div class='result-card'><div class='result-card-title'>✨ 标志性成分</div>"
+        f"<ul style='margin:0;padding-left:20px;'>{items}</ul></div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _supplement_health_claims_card(health_claims: str) -> None:
+    """保健功能（包装原文）卡片."""
+    if not health_claims or health_claims == "未显示":
+        return
+    st.markdown(
+        f"<div class='result-card'><div class='result-card-title'>💪 保健功能（包装原文）</div><p>{_safe(health_claims)}</p></div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _supplement_suitable_card(suitable: str) -> None:
+    """适宜人群（包装原文）卡片."""
+    if not suitable or suitable == "未显示":
+        return
+    st.markdown(
+        f"<div class='result-card'><div class='result-card-title'>👥 适宜人群（包装原文）</div><p>{_safe(suitable)}</p></div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _supplement_unsuitable_card(unsuitable: str) -> None:
+    """不适宜人群（包装原文）卡片."""
+    if not unsuitable or unsuitable == "未显示":
+        return
+    st.markdown(
+        f"<div class='result-card' style='border-left:4px solid #FF9800;'><div class='result-card-title'>⚠️ 不适宜人群（包装原文）</div><p style='color:#E65100;'>{_safe(unsuitable)}</p></div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _supplement_usage_card(usage: str) -> None:
+    """食用方法（包装原文）卡片."""
+    if not usage or usage == "未显示":
+        return
+    st.markdown(
+        f"<div class='result-card'><div class='result-card-title'>💊 食用方法（包装原文）</div><p>{_safe(usage)}</p></div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _supplement_ingredients_expander(ingredients) -> None:
+    """全部原料折叠块."""
+    if not ingredients:
+        return
+    with st.expander("查看全部原料"):
+        st.write("、".join(ingredients))
+
+
+def _render_supplement_voice(speak_content: str, is_desktop: bool) -> None:
+    """保健食品语音按钮（桌面/移动仅 key 前缀不同）."""
+    voice_control_panel(
+        speak_content,
+        key_prefix="tts_supp_desktop" if is_desktop else "tts_supp",
+        button_text=f"{_ICON_SPEAKER} 一键播报全部结果",
+        wrapper_class="voice-control-wrap",
+    )
+
+
+def _render_supplement_buttons(is_desktop: bool) -> None:
+    """保健食品底部操作：移动端包一层底部操作栏 marker."""
+
+    def _buttons() -> None:
+        col1, col2 = st.columns(2)
+        suffix = "_desktop" if is_desktop else ""
+        with col1:
+            if st.button(
+                "再扫一个", use_container_width=True, key=f"supp_btn_scan{suffix}"
+            ):
+                switch_page("scan")
+        with col2:
+            if st.button(
+                "返回首页", use_container_width=True, key=f"supp_btn_home{suffix}"
+            ):
+                switch_page("home")
+
+    if is_desktop:
+        _buttons()
+    else:
+        with st.container():
+            st.markdown(
+                "<div class='bottom-action-bar-marker'></div>", unsafe_allow_html=True
+            )
+            _buttons()
+
+
+def _render_supplement_layout(result, warnings, speak_content: str, is_desktop: bool) -> None:
+    """保健食品信息卡片与操作区：桌面双栏、移动单栏，共用同一组渲染逻辑."""
     summary = result.get("summary", "")
-    ingredients = result.get("ingredients", [])
     approval_no = result.get("approval_no", "未显示")
     functional = result.get("functional_ingredients", [])
+    ingredients = result.get("ingredients", [])
     health_claims = result.get("health_claims", "")
     suitable = result.get("suitable_for", "")
     unsuitable = result.get("unsuitable_for", "")
     usage = result.get("usage", "")
+
+    if is_desktop:
+        left, right = st.columns([1, 1])
+        with left:
+            _supplement_summary_card(summary)
+            _supplement_approval_card(approval_no)
+            _supplement_functional_card(functional)
+            _supplement_ingredients_expander(ingredients)
+        with right:
+            _supplement_health_claims_card(health_claims)
+            _supplement_suitable_card(suitable)
+            _supplement_unsuitable_card(unsuitable)
+            render_personal_warnings(warnings)
+            _supplement_usage_card(usage)
+            _render_supplement_voice(speak_content, True)
+            _render_supplement_buttons(True)
+    else:
+        _supplement_summary_card(summary)
+        _supplement_approval_card(approval_no)
+        _supplement_functional_card(functional)
+        _supplement_health_claims_card(health_claims)
+        _supplement_suitable_card(suitable)
+        _supplement_unsuitable_card(unsuitable)
+        render_personal_warnings(warnings)
+        _supplement_usage_card(usage)
+        _supplement_ingredients_expander(ingredients)
+        _render_supplement_voice(speak_content, False)
+        _render_supplement_buttons(False)
+
+
+def render_supplement_page(result):
+    """保健食品结果页：根据设备类型自适应渲染."""
     is_desktop = detect_device_type() == "desktop"
     pres = build_result_presentation(result)
+    warnings = _analyze_warnings(result)
 
     render_top_nav("识别结果", back_target="home")
 
@@ -316,144 +468,7 @@ def render_supplement_page(result):
         show_score=False,
     )
 
-    speak_content = pres.voice_script
-
-    if is_desktop:
-        left, right = st.columns([1, 1])
-
-        with left:
-            if summary:
-                st.markdown(
-                    f"<div class='result-card'><div class='result-card-title'>📝 产品摘要</div><p>{_safe(summary)}</p></div>",
-                    unsafe_allow_html=True,
-                )
-            if approval_no and approval_no != "未显示":
-                st.markdown(
-                    f"<div class='result-card'><div class='result-card-title'>📋 批准文号</div>"
-                    f"<p><code>{_safe(approval_no)}</code></p></div>",
-                    unsafe_allow_html=True,
-                )
-            if functional:
-                html = "<div class='result-card'><div class='result-card-title'>✨ 标志性成分</div><ul style='margin:0;padding-left:20px;'>"
-                for item in functional:
-                    html += f"<li style='margin:6px 0;'>{_safe(item)}</li>"
-                html += "</ul></div>"
-                st.markdown(html, unsafe_allow_html=True)
-            if ingredients:
-                with st.expander("查看全部原料"):
-                    st.write("、".join(ingredients))
-
-        with right:
-            if health_claims and health_claims != "未显示":
-                st.markdown(
-                    f"<div class='result-card'><div class='result-card-title'>💪 保健功能（包装原文）</div><p>{_safe(health_claims)}</p></div>",
-                    unsafe_allow_html=True,
-                )
-            if suitable and suitable != "未显示":
-                st.markdown(
-                    f"<div class='result-card'><div class='result-card-title'>👥 适宜人群（包装原文）</div><p>{_safe(suitable)}</p></div>",
-                    unsafe_allow_html=True,
-                )
-            if unsuitable and unsuitable != "未显示":
-                st.markdown(
-                    f"<div class='result-card' style='border-left:4px solid #FF9800;'><div class='result-card-title'>⚠️ 不适宜人群（包装原文）</div><p style='color:#E65100;'>{_safe(unsuitable)}</p></div>",
-                    unsafe_allow_html=True,
-                )
-            warnings = _analyze_warnings(result)
-            render_personal_warnings(warnings)
-            if usage and usage != "未显示":
-                st.markdown(
-                    f"<div class='result-card'><div class='result-card-title'>💊 食用方法（包装原文）</div><p>{_safe(usage)}</p></div>",
-                    unsafe_allow_html=True,
-                )
-            voice_control_panel(
-                speak_content,
-                key_prefix="tts_supp_desktop",
-                button_text=f"{_ICON_SPEAKER} 一键播报全部结果",
-                wrapper_class="voice-control-wrap",
-            )
-
-            # 桌面端底部操作
-            col1, col2 = st.columns(2)
-            with col1:
-                if st.button(
-                    "再扫一个", use_container_width=True, key="supp_btn_scan_desktop"
-                ):
-                    switch_page("scan")
-            with col2:
-                if st.button(
-                    "返回首页", use_container_width=True, key="supp_btn_home_desktop"
-                ):
-                    switch_page("home")
-    else:
-        if summary:
-            st.markdown(
-                f"<div class='result-card'><div class='result-card-title'>📝 产品摘要</div><p>{_safe(summary)}</p></div>",
-                unsafe_allow_html=True,
-            )
-
-        if approval_no and approval_no != "未显示":
-            st.markdown(
-                f"<div class='result-card'><div class='result-card-title'>📋 批准文号</div>"
-                f"<p><code>{_safe(approval_no)}</code></p></div>",
-                unsafe_allow_html=True,
-            )
-
-        if functional:
-            html = "<div class='result-card'><div class='result-card-title'>✨ 标志性成分</div><ul style='margin:0;padding-left:20px;'>"
-            for item in functional:
-                html += f"<li style='margin:6px 0;'>{_safe(item)}</li>"
-            html += "</ul></div>"
-            st.markdown(html, unsafe_allow_html=True)
-
-        if health_claims and health_claims != "未显示":
-            st.markdown(
-                f"<div class='result-card'><div class='result-card-title'>💪 保健功能（包装原文）</div><p>{_safe(health_claims)}</p></div>",
-                unsafe_allow_html=True,
-            )
-
-        if suitable and suitable != "未显示":
-            st.markdown(
-                f"<div class='result-card'><div class='result-card-title'>👥 适宜人群（包装原文）</div><p>{_safe(suitable)}</p></div>",
-                unsafe_allow_html=True,
-            )
-        if unsuitable and unsuitable != "未显示":
-            st.markdown(
-                f"<div class='result-card' style='border-left:4px solid #FF9800;'><div class='result-card-title'>⚠️ 不适宜人群（包装原文）</div><p style='color:#E65100;'>{_safe(unsuitable)}</p></div>",
-                unsafe_allow_html=True,
-            )
-
-        warnings = _analyze_warnings(result)
-        render_personal_warnings(warnings)
-
-        if usage and usage != "未显示":
-            st.markdown(
-                f"<div class='result-card'><div class='result-card-title'>💊 食用方法（包装原文）</div><p>{_safe(usage)}</p></div>",
-                unsafe_allow_html=True,
-            )
-
-        if ingredients:
-            with st.expander("查看全部原料"):
-                st.write("、".join(ingredients))
-
-        voice_control_panel(
-            speak_content,
-            key_prefix="tts_supp",
-            button_text=f"{_ICON_SPEAKER} 一键播报全部结果",
-            wrapper_class="voice-control-wrap",
-        )
-
-        with st.container():
-            st.markdown(
-                "<div class='bottom-action-bar-marker'></div>", unsafe_allow_html=True
-            )
-            col1, col2 = st.columns(2)
-            with col1:
-                if st.button("再扫一个", use_container_width=True, key="supp_btn_scan"):
-                    switch_page("scan")
-            with col2:
-                if st.button("返回首页", use_container_width=True, key="supp_btn_home"):
-                    switch_page("home")
+    _render_supplement_layout(result, warnings, pres.voice_script, is_desktop)
 
 
 def render_result_page():
