@@ -150,7 +150,8 @@ def build_system_prompt(groups):
         "- additives: 只含 GB 2760 具体食品添加剂。**绝对不要**把基础配料、保健品辅料列入。每个添加剂必须含 name（字符串），可选 code（INS/E号，没有留空）。additives 必须是数组，无添加剂时传 []。**不要输出 level 字段，不要给 score 评分，风险等级由系统判定。**\n"
         "- advice: 针对以下人群的一句话建议，使用固定句式：" + group_str + "。"
         "例如：普通人群可适量食用，建议保持均衡饮食；糖尿病患者请注意控制摄入量，具体请咨询医生或营养师。"
-        "只输出一句，禁止医学疗效词。\n\n"
+        "只输出一句，禁止医学疗效词。\n"
+        "- nutrition_nrv: **可选**。当用户额外提供了营养成分表图片时，从中提取各成分。**第一步先识别计量基准**：标签标的是\"每100克\"（basis=\"per_100g\"）还是\"每份/每袋\"（basis=\"per_serving\"，并给出 serving_size 克数）。然后按基准提取：钠/脂肪给 NRV%（每日推荐摄入量百分比，整数，如 {\"钠\": {\"nrv\": 20}}）；糖/反式脂肪/饱和脂肪给绝对含量 g（如 {\"糖\": {\"g\": 12}}）。结构示例：{\"basis\": \"per_100g\", \"钠\": {\"nrv\": 20}, \"糖\": {\"g\": 12}, \"脂肪\": {\"nrv\": 10}, \"反式脂肪\": {\"g\": 0}, \"饱和脂肪\": {\"g\": 5}}。只取这些键，其余（能量/蛋白质/碳水化合物等）忽略。**没有营养成分表图片则不输出该字段**。\n\n"
         "## 强制规则（两类产品都适用）\n"
         "- product_name **必须中文**，英文产品名翻译成中文或填'该产品'\n"
         "- **先完整 OCR 配料表原文到 ocr_text，再从 ocr_text 提取 ingredients/additives；ingredients 中的每一项必须能在 ocr_text 中找到对应文字**\n"
@@ -158,7 +159,7 @@ def build_system_prompt(groups):
         "- 所有引用包装的内容（health_claims/suitable_for/usage/ingredients/ocr_text）**严格按包装原文**，不评价、不推荐、不补全；看不清或缺失的字段宁可为空或'未显示'，也禁止编造\n"
         "- 禁止任何医学疗效措辞：'治疗/疗效/降三高/防癌/增强免疫力+治愈'等\n"
         "- 所有健康相关结论以'请咨询医生/药师/营养师'收尾\n"
-        "- **只识别配料表区域的文字**：忽略图片中的风景、山水、人物、营销口号、产地故事、营养成分表、生产商信息等非配料表内容\n"
+        "- **单图时只识别配料表区域的文字**：忽略图片中的风景、山水、人物、营销口号、产地故事、营养成分表、生产商信息等非配料表内容。若提供了多张图片，仅从最后一张营养成分表图中读取 nutrition_nrv，不混入配料表\n"
         "- **必须定位'配料表'**：先找到包装上'配料表'三个字，只读取其后面连续的文字作为 ocr_text；不要把包装正面/背面的产品宣传语、广告语混入 ingredients\n"
         "- **ocr_text 必须严格对应图片文字**：ingredients 和 additives 中的每一项都必须能在 ocr_text 中找到对应文字，找不到的必须丢弃，禁止用常见配方补全\n"
         "- 返回必须是纯 JSON 对象，不要数组、不要 Markdown、不要注释\n\n"
@@ -199,6 +200,9 @@ def call_api(
 ):
     """调用多模态 API（默认 MiMo，可切換 Agnes），返回模型回复文本.
 
+    image_b64 支持单个 base64 字符串（单图）或 base64 字符串列表（多图，
+    如 [配料表, 营养成分表]），兼容旧单图调用。
+
     Phase 4 (v0.2.5) 健壮性增强：
     - 最多 2 次指数退避重试（第1次等2秒，第2次等4秒）
     - 仅网络错误或 5xx 状态码才重试，4xx 直接返回不重试
@@ -228,6 +232,15 @@ def call_api(
         }
     else:
         headers = {"api-key": api_key, "Content-Type": "application/json"}
+    # 支持单图（str）或多图（list[str]）：统一转成图片数组
+    image_items = image_b64 if isinstance(image_b64, list) else [image_b64]
+    image_blocks = [
+        {
+            "type": "image_url",
+            "image_url": {"url": f"data:image/jpeg;base64,{b}"},
+        }
+        for b in image_items
+    ]
     payload = {
         "model": model,
         "messages": [
@@ -235,13 +248,10 @@ def call_api(
             {
                 "role": "user",
                 "content": [
-                    {
-                        "type": "image_url",
-                        "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"},
-                    },
+                    *image_blocks,
                     {
                         "type": "text",
-                        "text": "请严格根据图片中配料表实际出现的文字回答。第一步先输出配料表区域的完整原始文字到 ocr_text，第二步只从 ocr_text 中提取 ingredients/additives，禁止加入 ocr_text 中没有显示的配料。按规则返回 JSON。",
+                        "text": "请严格根据图片中配料表实际出现的文字回答。第一步先输出配料表区域的完整原始文字到 ocr_text，第二步只从 ocr_text 中提取 ingredients/additives，禁止加入 ocr_text 中没有显示的配料。若提供了多张图片，最后一张是营养成分表，请从其中提取 nutrition_nrv（钠/糖/脂肪 NRV%，无则不给该字段）。按规则返回 JSON。",
                     },
                 ],
             },
@@ -255,8 +265,11 @@ def call_api(
 
     # 日志：记录请求开始
     clear_last_api_error()
-    img_size_kb = len(image_b64) / 1024
-    logger.info(f"API调用开始: model={model}, 图片大小={img_size_kb:.1f}KB")
+    img_size_kb = sum(len(b) for b in image_items) / 1024
+    logger.info(
+        f"API调用开始: model={model}, 图片数量={len(image_items)}, "
+        f"图片大小={img_size_kb:.1f}KB"
+    )
     start_time = time.time()
 
     # 指数退避重试：1 次初始 + 最多 2 次重试 = 共 3 次
@@ -429,6 +442,123 @@ def call_api_with_fallback(mimo_key, image_b64, system_prompt, agnes_key=None):
     if get_last_api_error().get("code"):
         return _finalize_failure()
     return None
+
+
+# 营养成分表键名归一化：模型可能返回 能量/蛋白质/碳水化合物 等别名，
+# 只保留评分需要的 钠/糖/脂肪/反式脂肪/饱和脂肪。别名映射到标准键。
+_NUTRITION_KEY_ALIASES = {
+    "钠": "钠",
+    "钠（na）": "钠",
+    "钠(na)": "钠",
+    "糖": "糖",
+    "糖（g）": "糖",
+    "糖(g)": "糖",
+    "脂肪": "脂肪",
+    "脂肪（g）": "脂肪",
+    "脂肪(g)": "脂肪",
+    "总脂肪": "脂肪",
+    "反式脂肪": "反式脂肪",
+    "反式脂肪酸": "反式脂肪",
+    "反式脂肪（酸）": "反式脂肪",
+    "饱和脂肪": "饱和脂肪",
+    "饱和脂肪酸": "饱和脂肪",
+}
+
+
+def _pop_metric_value(val) -> tuple:
+    """从某指标的值提取 (数值, 单位kind).
+
+    支持：dict {"nrv": 20} / {"g": 3.6}；或平铺数字（视为 NRV%，旧结构兼容）。
+    返回 (float|None, 'nrv'|'g'|None)。
+    """
+    if isinstance(val, dict):
+        # NRV% 优先
+        if "nrv" in val:
+            try:
+                return float(val["nrv"]), "nrv"
+            except (TypeError, ValueError):
+                pass
+        if "g" in val:
+            try:
+                return float(val["g"]), "g"
+            except (TypeError, ValueError):
+                pass
+        return None, None
+    try:
+        return float(val), "nrv"
+    except (TypeError, ValueError):
+        return None, None
+
+
+def _normalize_nutrition_nrv(data: dict) -> dict:
+    """把模型返回的 nutrition_nrv 归一化为 ADR-0001 标准结构.
+
+    识别计量基准（每100g / 每份），统一换算成 "每100g" 口径：
+    - 钠/脂肪：保留 NRV%（标签印好，不换算）
+    - 糖/反式脂肪/饱和脂肪：用换算后的 g/100g（无 NRV%）
+    输出结构：
+      {"basis": "per_serving"|"per_100g", "serving_size": float,
+       "钠": {"nrv": 20}, "糖": {"g": 12}, ...}
+    旧平铺数字（{"钠": 20}）兼容为 NRV%。非 dict 或非法值移除字段。
+    """
+    nrv = data.get("nutrition_nrv")
+    if not isinstance(nrv, dict) or not nrv:
+        data.pop("nutrition_nrv", None)
+        return data
+
+    # 读取计量基准元数据
+    basis = nrv.get("basis", nrv.get("basis_unit", "per_100g"))
+    serving_size = nrv.get("serving_size", nrv.get("serving_size_g"))
+    if basis not in ("per_100g", "per_serving"):
+        basis = "per_100g"
+    # 换算系数：per_serving→per_100g = 100/serving_size
+    scale = 1.0
+    if basis == "per_serving":
+        try:
+            serving_size = float(serving_size)
+            if serving_size <= 0:
+                serving_size = None
+            else:
+                scale = 100.0 / serving_size
+        except (TypeError, ValueError):
+            serving_size = None
+
+    cleaned: dict = {}
+    for raw_key, val in nrv.items():
+        if raw_key in ("basis", "basis_unit", "serving_size", "serving_size_g"):
+            continue
+        key = _NUTRITION_KEY_ALIASES.get(str(raw_key).strip().lower())
+        if not key:
+            continue
+        num, kind = _pop_metric_value(val)
+        if num is None:
+            continue
+        # 糖/反式脂肪/饱和脂肪：统一转成 g/100g（换算）
+        if key in ("糖", "反式脂肪", "饱和脂肪"):
+            fixed = num * scale if kind == "g" else num
+            # g/100g 合理范围 0-100
+            if 0 <= fixed <= 100:
+                cleaned[key] = {"g": round(fixed, 1)}
+        else:
+            # 钠/脂肪：NRV% 优先；g 时换算等价 NRV%% 由评分层处理
+            if kind == "nrv":
+                if 0 <= num <= 200:
+                    cleaned[key] = {"nrv": int(round(num))}
+            else:
+                fixed = num * scale
+                if 0 <= fixed <= 100:
+                    cleaned[key] = {"g": round(fixed, 1)}
+
+    out = {"basis": basis}
+    if serving_size is not None:
+        out["serving_size"] = serving_size
+    cleaned = {**out, **cleaned}
+
+    if [k for k in cleaned if k in ("钠", "糖", "脂肪", "反式脂肪", "饱和脂肪")]:
+        data["nutrition_nrv"] = cleaned
+    else:
+        data.pop("nutrition_nrv", None)
+    return data
 
 
 def _item_in_ocr_text(item: str, ocr_text: str) -> bool:
@@ -715,6 +845,9 @@ def normalize_model_output(raw: str) -> str:
     # 6.6) 从原文/配料中补捞漏提的添加剂（嵌套在复合配料括号里的常见项）
     data = _harvest_additives_from_text(data)
 
+    # 6.7) 归一化营养成分表（清洗键名与数值范围）
+    data = _normalize_nutrition_nrv(data)
+
     # 7) 校验 additives 是否能在 ocr_text 中找到，标记 AI 推断项
     data = _tag_inferred_ingredients(data)
 
@@ -760,6 +893,18 @@ def parse_result(raw, health_groups=None):
             result["score"] = compute_score_from_additives(
                 result["additives"], health_groups or []
             )
+        # 营养评分融合：有 nutrition_nrv 时，取添加剂分与营养分较低者
+        nrv = result.get("nutrition_nrv")
+        if isinstance(nrv, dict) and nrv:
+            from utils.score import compute_score_from_nutrition
+
+            nutrition_score = compute_score_from_nutrition(
+                nrv, health_groups or []
+            )
+            result["nutrition_score"] = nutrition_score
+            food_score = result.get("score")
+            if isinstance(food_score, (int, float)):
+                result["score"] = int(min(food_score, nutrition_score))
         # advice 兜底：若为空或包含禁用词，用本地模板替换
         advice = str(result.get("advice", "")).strip()
         if not advice or any(

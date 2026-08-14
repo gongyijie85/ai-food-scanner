@@ -129,6 +129,7 @@ class HealthWarningEngine:
         warnings.extend(self._check_allergens(result, profile))
         warnings.extend(self._check_disease_warnings(result, profile))
         warnings.extend(self._check_ingredient_risks(result, profile))
+        warnings.extend(self._check_nutrition_risks(result, profile))
 
         # 按严重级别排序：high > medium > low
         severity_order = {"high": 0, "medium": 1, "low": 2}
@@ -292,6 +293,91 @@ class HealthWarningEngine:
                         description=rule["description"],
                     )
                 )
+        return warnings
+
+    def _check_nutrition_risks(self, result: Dict, profile: Dict) -> List[HealthWarning]:
+        """基于营养成分表（nutrition_nrv）给特定人群强化提示（ADR-0001）.
+
+        支持新结构 {"钠": {"nrv": 20}, "糖": {"g": 12}} 与旧平铺数字。
+        提示口径统一为"每100克"。
+        """
+        nrv = result.get("nutrition_nrv")
+        if not isinstance(nrv, dict) or not nrv:
+            return []
+        user_groups = set(profile.get("groups", []))
+        warnings: List[HealthWarning] = []
+
+        def _val(key):
+            """返回指标数值（g/100g 或 NRV%），自动兼容新旧结构."""
+            v = nrv.get(key)
+            if isinstance(v, dict):
+                if "g" in v and isinstance(v["g"], (int, float)):
+                    return v["g"]
+                if "nrv" in v and isinstance(v["nrv"], (int, float)):
+                    return v["nrv"]
+                return None
+            return v if isinstance(v, (int, float)) else None
+
+        # 高糖：糖尿病人群 + 糖 > 12g/100g（国标高糖阈值）
+        sugar = _val("糖")
+        if sugar is not None and sugar > 12 and "糖尿病" in user_groups:
+            warnings.append(
+                HealthWarning(
+                    category="ingredient_risk",
+                    severity="high",
+                    title="营养成分糖分较高",
+                    description=(
+                        f"营养成分表显示每100克含糖 {sugar:.1f} 克，偏高。"
+                        "糖尿病患者请注意控制摄入量，具体请咨询医生或营养师。"
+                    ),
+                )
+            )
+        # 高钠：高血压人群 + 钠 NRV% > 20（或换算等价）
+        sodium = _val("钠")
+        if sodium is not None and sodium > 20 and "高血压" in user_groups:
+            na_item = nrv.get("钠")
+            is_nrv = isinstance(na_item, dict) and na_item.get("nrv") is not None
+            label = f"钠的 NRV 为 {sodium:.0f}%" if is_nrv else f"每100克含钠 {sodium:.1f} 克"
+            warnings.append(
+                HealthWarning(
+                    category="ingredient_risk",
+                    severity="high",
+                    title="营养成分钠含量较高",
+                    description=(
+                        f"营养成分表显示{label}，偏高。"
+                        "高血压朋友建议限制摄入，具体请咨询医生或营养师。"
+                    ),
+                )
+            )
+        # 反式脂肪：>0.3g/100g 才提示（符合国标"0"声称不提示）
+        trans = _val("反式脂肪")
+        if trans is not None and trans > 0.3:
+            severity = "high" if "脑梗/心血管" in user_groups else "medium"
+            warnings.append(
+                HealthWarning(
+                    category="ingredient_risk",
+                    severity=severity,
+                    title="营养成分反式脂肪偏高",
+                    description=(
+                        f"营养成分表显示每100克含反式脂肪 {trans:.1f} 克，"
+                        "长期摄入对心血管健康不利。脑梗/心血管人群应限制摄入。"
+                    ),
+                )
+            )
+        # 饱和脂肪：心血管人群 + >0 提示
+        sat = _val("饱和脂肪")
+        if sat is not None and sat > 0 and "脑梗/心血管" in user_groups:
+            warnings.append(
+                HealthWarning(
+                    category="ingredient_risk",
+                    severity="medium",
+                    title="营养成分含饱和脂肪",
+                    description=(
+                        f"营养成分表显示每100克含饱和脂肪 {sat:.1f} 克。"
+                        "饱和脂肪会升高坏胆固醇，脑梗/心血管朋友建议限制摄入。"
+                    ),
+                )
+            )
         return warnings
 
     @staticmethod

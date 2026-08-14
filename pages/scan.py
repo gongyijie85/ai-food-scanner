@@ -36,27 +36,43 @@ def _scan_common_setup():
         st.session_state["scan_upload_key"] = 0
     key_prefix = st.session_state["scan_upload_key"]
     uploader_key = f"scan_uploader_{key_prefix}"
-    return groups, api_key, uploader_key
+    # 第二张（可选）营养成分表上传器独立 key，避免与主上传器互相干扰
+    nutrition_key = f"scan_nutrition_uploader_{key_prefix}"
+    return groups, api_key, uploader_key, nutrition_key
 
 
-def _scan_validate_and_recognize(uploaded, api_key, groups):
-    """校验图片并调用 API 识别，成功后跳转结果页."""
+def _scan_validate_and_recognize(uploaded, api_key, groups, nutrition_uploaded=None):
+    """校验图片并调用 API 识别，成功后跳转结果页.
+
+    nutrition_uploaded 为可选第二张营养成分表图片；未提供时仅按单张配料表识别。
+    """
     if not api_key:
         st.error("API 密钥未配置，请联系管理员")
         st.stop()
     if uploaded.size > 5 * 1024 * 1024:
         st.error("图片超过 5MB，请选择更小的图片或截图后重试")
         st.stop()
+    if nutrition_uploaded is not None and nutrition_uploaded.size > 5 * 1024 * 1024:
+        st.error("第二张图片超过 5MB，请选择更小的图片或截图后重试")
+        st.stop()
     try:
         uploaded.seek(0)
         Image.open(uploaded).verify()
         uploaded.seek(0)
+        if nutrition_uploaded is not None:
+            nutrition_uploaded.seek(0)
+            Image.open(nutrition_uploaded).verify()
+            nutrition_uploaded.seek(0)
     except Exception:
         st.error("文件格式似乎不是有效图片，请重新上传 jpg/png")
         st.stop()
     with st.status("正在识别配料表...", expanded=True) as status:
         status.write("① 正在上传图片...")
         img_b64 = encode_image_to_base64(uploaded)
+        # 可选第二张：有则一并编码，无则返回空列表（单图兼容）
+        nutrition_b64_list = []
+        if nutrition_uploaded is not None:
+            nutrition_b64_list = [encode_image_to_base64(nutrition_uploaded)]
         orig_kb = uploaded.size / 1024
         b64_kb = len(img_b64) * 0.75 / 1024
         status.update(
@@ -70,14 +86,17 @@ def _scan_validate_and_recognize(uploaded, api_key, groups):
         if selected_model == "agnes" and agnes_key:
             raw = call_api(
                 agnes_key,
-                img_b64,
+                [img_b64, *nutrition_b64_list],
                 sys_prompt,
                 url=AGNES_API_URL,
                 model=AGNES_MODEL_NAME,
             )
         else:
             raw = call_api_with_fallback(
-                api_key, img_b64, sys_prompt, agnes_key=agnes_key
+                api_key,
+                [img_b64, *nutrition_b64_list],
+                sys_prompt,
+                agnes_key=agnes_key,
             )
         result = None
         if raw:
@@ -141,7 +160,7 @@ def render_scan_page():
     render_top_nav("扫描识别", back_target="home")
     render_user_guide("scan")
 
-    groups, api_key, uploader_key = _scan_common_setup()
+    groups, api_key, uploader_key, nutrition_key = _scan_common_setup()
 
     # 失败恢复：按 auth/network/json 等分类展示（密钥问题勿说成拍糊）
     fail_kind = st.session_state.get("scan_fail_kind")
@@ -205,6 +224,32 @@ def render_scan_page():
         )
         st.image(uploaded_file, width="stretch")
 
+        # 可选第二张：营养成分表（不选也能识别，nutrition 数据缺失时不影响主流程）
+        st.markdown(
+            "<p class='scan-upload-label scan-upload-label-optional'>"
+            "（可选）再拍一张营养成分表，分析更准</p>",
+            unsafe_allow_html=True,
+        )
+        nutrition_file = st.file_uploader(
+            "选择营养成分表图片（可选）",
+            type=["jpg", "jpeg", "png"],
+            accept_multiple_files=False,
+            label_visibility="collapsed",
+            key=nutrition_key,
+        )
+        if nutrition_file is not None:
+            try:
+                nutrition_file.seek(0)
+                Image.open(nutrition_file).verify()
+                nutrition_file.seek(0)
+            except Exception:
+                render_scan_fail_block("format")
+                st.stop()
+            if nutrition_file.size > 5 * 1024 * 1024:
+                render_scan_fail_block("oversize")
+                st.stop()
+            st.image(nutrition_file, width="stretch")
+
         col1, col2 = st.columns(2)
         with col1:
             if st.button("重新选择", key="scan_retake", width="stretch"):
@@ -216,7 +261,9 @@ def render_scan_page():
                 "开始识别", type="primary", key="scan_confirm", width="stretch"
             ):
                 st.session_state.pop("scan_fail_kind", None)
-                _scan_validate_and_recognize(uploaded_file, api_key, groups)
+                _scan_validate_and_recognize(
+                    uploaded_file, api_key, groups, nutrition_uploaded=nutrition_file
+                )
 
     # 最近识别
     _render_recent_scans()

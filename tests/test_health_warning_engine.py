@@ -147,3 +147,67 @@ def test_health_warning_unconfirmed_defaults_to_false():
     """不显式传入 unconfirmed 时应默认为 False，保持旧调用方兼容"""
     w = HealthWarning(category="disease", severity="medium", title="t", description="d")
     assert w.unconfirmed is False
+
+
+class TestNutritionRisks:
+    """nutrition_nrv 营养风险警告测试"""
+
+    def test_no_nutrition_returns_empty(self):
+        """无 nutrition_nrv 时不应产生营养风险警告"""
+        engine = _engine()
+        result = {"ingredients": ["水"]}
+        assert engine._check_nutrition_risks(result, {"groups": ["糖尿病"]}) == []
+
+    def test_high_sugar_diabetes(self):
+        """糖尿病人群 + 糖 >12g/100g 应提示"""
+        engine = _engine()
+        result = {"nutrition_nrv": {"糖": {"g": 15}}}
+        warnings = engine._check_nutrition_risks(result, {"groups": ["糖尿病"]})
+        assert any("糖分较高" in w.title for w in warnings)
+        assert warnings[0].severity == "high"
+
+    def test_high_sugar_no_diabetes_no_warning(self):
+        """非糖尿病人群 + 高糖 不提示（人群不匹配）"""
+        engine = _engine()
+        result = {"nutrition_nrv": {"糖": {"g": 15}}}
+        assert engine._check_nutrition_risks(result, {"groups": ["高血压"]}) == []
+
+    def test_high_sodium_hypertension(self):
+        """高血压人群 + 钠 NRV%>20 应提示"""
+        engine = _engine()
+        result = {"nutrition_nrv": {"钠": {"nrv": 30}}}
+        warnings = engine._check_nutrition_risks(result, {"groups": ["高血压"]})
+        assert any("钠含量较高" in w.title for w in warnings)
+
+    def test_trans_fat_above_threshold_warns(self):
+        """反式脂肪 >0.3g/100g 才提示（无需人群匹配），心血管人群加重"""
+        engine = _engine()
+        result = {"nutrition_nrv": {"反式脂肪": {"g": 1.2}}}
+        w_general = engine._check_nutrition_risks(result, {"groups": []})
+        assert any("反式脂肪" in w.title for w in w_general)
+        w_cardio = engine._check_nutrition_risks(
+            result, {"groups": ["脑梗/心血管"]}
+        )
+        assert w_cardio[0].severity == "high"
+
+    def test_trans_fat_zero_claim_no_warning(self):
+        """反式脂肪 ≤0.3g/100g（符合"0"声称）不提示"""
+        engine = _engine()
+        result = {"nutrition_nrv": {"反式脂肪": {"g": 0.2}}}
+        assert engine._check_nutrition_risks(result, {"groups": []}) == []
+
+    def test_saturated_fat_cardio_warns(self):
+        """心血管人群 + 饱和脂肪>0 提示"""
+        engine = _engine()
+        result = {"nutrition_nrv": {"饱和脂肪": {"g": 5}}}
+        warnings = engine._check_nutrition_risks(
+            result, {"groups": ["脑梗/心血管"]}
+        )
+        assert any("饱和脂肪" in w.title for w in warnings)
+
+    def test_analyze_includes_nutrition_risks(self):
+        """analyze 应把营养风险警告纳入结果"""
+        engine = _engine()
+        result = {"nutrition_nrv": {"反式脂肪": {"g": 1.2}}}
+        warnings = engine.analyze(result, {"groups": []})
+        assert any("反式脂肪" in w.title for w in warnings)

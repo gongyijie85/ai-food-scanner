@@ -33,6 +33,7 @@ from utils.score import (
     C_LEVEL_DENSITY_PENALTY,
     _is_blocklisted,
     compute_score_from_additives,
+    compute_score_from_nutrition,
     enrich_additive_levels,
     normalize_additive,
 )
@@ -223,6 +224,173 @@ class TestParseResult:
         assert a["level"] == "B"
         assert a["status"] == "rated"
         assert a.get("note")
+
+
+class TestComputeScoreFromNutrition:
+    """测试 compute_score_from_nutrition 营养评分函数"""
+
+    def test_empty_returns_100(self):
+        """空/非 dict 应返回 100"""
+        assert compute_score_from_nutrition({}) == 100
+        assert compute_score_from_nutrition(None) == 100
+        assert compute_score_from_nutrition("x") == 100
+
+    def test_low_values_full_score(self):
+        """钠/糖/脂肪 NRV% 均 <5 时满分"""
+        nrv = {"钠": 3, "糖": 4, "脂肪": 2}
+        assert compute_score_from_nutrition(nrv) == 100
+
+    def test_mid_values_deduct_8(self):
+        """钠 NRV% 5-20 各扣 8"""
+        score = compute_score_from_nutrition({"钠": 10})
+        assert score == 92
+
+    def test_high_values_deduct_25(self):
+        """钠 NRV% >20 扣 25"""
+        score = compute_score_from_nutrition({"钠": 30})
+        assert score == 75
+
+    def test_trans_fat_deduct(self):
+        """反式脂肪 >0 即扣 25"""
+        score = compute_score_from_nutrition({"反式脂肪": 5})
+        assert score == 75
+
+    def test_missing_fields_skipped(self):
+        """缺失字段不参与（不扣分）"""
+        assert compute_score_from_nutrition({"钠": 30}) == 75
+
+    def test_diabetes_sugar_sensitivity(self):
+        """糖尿病人群 + 糖>0 额外扣 4"""
+        score = compute_score_from_nutrition({"糖": 30}, health_groups=["糖尿病"])
+        assert score == 71  # 100 - 25(糖>20) - 4(糖尿病)
+
+    def test_hypertension_sodium_sensitivity(self):
+        """高血压人群 + 钠>0 额外扣 4"""
+        score = compute_score_from_nutrition({"钠": 30}, health_groups=["高血压"])
+        assert score == 71
+
+    def test_combined_deductions_clamped_bottom(self):
+        """多项超标叠加后取 0-100 下限"""
+        nrv = {"钠": 30, "糖": 30, "脂肪": 30, "反式脂肪": 5}
+        score = compute_score_from_nutrition(nrv, health_groups=["糖尿病", "高血压"])
+        # 100 - 25*4(四项) - 4*2(两组) = 100-100-8 = -8 → 0
+        assert score == 0
+
+    def test_new_structure_g_sugar_thresholds(self):
+        """新结构：糖按 g/100g 分档（<5 不扣、5-12 扣8、>12 扣25）"""
+        assert compute_score_from_nutrition({"糖": {"g": 4}}) == 100
+        assert compute_score_from_nutrition({"糖": {"g": 10}}) == 92
+        assert compute_score_from_nutrition({"糖": {"g": 15}}) == 75
+
+    def test_new_structure_trans_fat_03_threshold(self):
+        """新结构：反式脂肪 ≤0.3g/100g 不扣，>0.3 扣 25"""
+        assert compute_score_from_nutrition({"反式脂肪": {"g": 0.2}}) == 100
+        assert compute_score_from_nutrition({"反式脂肪": {"g": 1.2}}) == 75
+
+    def test_new_structure_nrv_and_g_mixed(self):
+        """新结构：钠/脂肪用 nrv，糖用 g，混合扣分"""
+        nrv = {
+            "钠": {"nrv": 30},  # -25
+            "糖": {"g": 15},  # -25
+            "脂肪": {"nrv": 10},  # -8
+        }
+        assert compute_score_from_nutrition(nrv) == 42
+
+    def test_new_structure_sodium_g_conversion(self):
+        """新结构：钠仅有 g/100g 时换算等价 NRV（2000mg/日）"""
+        # 600mg/100g → 等价 NRV = 30% → 扣 25
+        assert compute_score_from_nutrition({"钠": {"g": 0.6}}) == 75
+
+    def test_new_structure_saturated_fat_cardio(self):
+        """新结构：心血管人群 + 饱和脂肪>0 额外扣 4"""
+        nrv = {"饱和脂肪": {"g": 5}}
+        score = compute_score_from_nutrition(nrv, health_groups=["脑梗/心血管"])
+        assert score == 96  # 100 - 4(心血管敏感)
+
+    def test_new_structure_all_clean_full_score(self):
+        """新结构：糖<5g、反式脂肪≤0.3g、钠/脂肪 NRV<5 → 满分"""
+        nrv = {
+            "钠": {"nrv": 3},
+            "糖": {"g": 4},
+            "脂肪": {"nrv": 2},
+            "反式脂肪": {"g": 0.2},
+        }
+        assert compute_score_from_nutrition(nrv) == 100
+
+
+class TestNutritionNormalizeAndFusion:
+    """测试 nutrition_nrv 归一化与 parse_result 评分融合"""
+
+    def test_normalize_aliases(self):
+        """能量/蛋白质/碳水化合物等别名应被过滤，只留钠/糖/脂肪"""
+        data = normalize_model_output(
+            '{"type":"food","product_name":"测试","ocr_text":"配料：水",'
+            '"ingredients":["水"],"additives":[],'
+            '"nutrition_nrv":{"能量":500,"蛋白质":5,"脂肪":10,"碳水化合物":600}}'
+        )
+        import json
+
+        parsed = json.loads(data)
+        # 归一化阶段只清洗字段，不产出 nutrition_score / 不融合 score
+        # 脂肪以平铺数字输入 → 视为 NRV%，新结构含 basis
+        assert parsed["nutrition_nrv"] == {
+            "basis": "per_100g",
+            "脂肪": {"nrv": 10},
+        }
+
+    def test_normalize_new_structure_g_and_nrv(self):
+        """新结构：钠/脂肪给 nrv，糖/反式脂肪/饱和脂肪给 g"""
+        data = normalize_model_output(
+            '{"type":"food","product_name":"测试","additives":[],'
+            '"nutrition_nrv":{"basis":"per_100g","钠":{"nrv":20},'
+            '"糖":{"g":12},"反式脂肪":{"g":0.2},"饱和脂肪":{"g":5}}}'
+        )
+        import json
+
+        parsed = json.loads(data)
+        nrv = parsed["nutrition_nrv"]
+        assert nrv["钠"] == {"nrv": 20}
+        assert nrv["糖"] == {"g": 12}
+        assert nrv["反式脂肪"] == {"g": 0.2}
+        assert nrv["饱和脂肪"] == {"g": 5}
+
+    def test_normalize_per_serving_conversion(self):
+        """per_serving 标签应换算成每100g：糖 30g/份→3.6g/100g"""
+        data = normalize_model_output(
+            '{"type":"food","product_name":"测试","additives":[],'
+            '"nutrition_nrv":{"basis":"per_serving","serving_size":30,'
+            '"糖":{"g":36},"钠":{"nrv":20}}}'
+        )
+        import json
+
+        parsed = json.loads(data)
+        nrv = parsed["nutrition_nrv"]
+        assert nrv["basis"] == "per_serving"
+        assert nrv["serving_size"] == 30
+        # 36g/30g → 换算成每100g = 120g，超出 0-100 上限被丢弃
+        assert "糖" not in nrv
+        assert nrv["钠"] == {"nrv": 20}
+
+    def test_parse_result_fusion_takes_lower(self):
+        """parse_result 应取添加剂分与营养分较低者融合"""
+        # 添加剂为空 → 添加剂分 100；脂肪 NRV% 10 → 营养分 92；取 min=92
+        raw = (
+            '{"type":"food","product_name":"测试","ocr_text":"配料：水",'
+            '"ingredients":["水"],"additives":[],'
+            '"nutrition_nrv":{"钠":3,"糖":4,"脂肪":10}}'
+        )
+        result = parse_result(raw)
+        assert result is not None
+        assert result["nutrition_score"] == 92
+        assert result["score"] == 92  # min(100, 92)
+
+    def test_parse_result_no_nutrition_unchanged(self):
+        """无 nutrition_nrv 时 score 不受影响"""
+        raw = '{"type":"food","product_name":"测试","additives":[]}'
+        result = parse_result(raw)
+        assert result is not None
+        assert result["score"] == 100
+        assert "nutrition_score" not in result
 
 
 class TestEnrichAdditiveLevels:
