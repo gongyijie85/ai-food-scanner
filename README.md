@@ -2,7 +2,7 @@
 
 > 老人打开手机，拍照配料表，**3 秒内语音读出**配料风险，帮助看懂包装上的添加剂。
 
-![版本](https://img.shields.io/badge/version-0.10.30-blue) ![Python](https://img.shields.io/badge/Python-3.10%2B-green) ![Streamlit](https://img.shields.io/badge/Streamlit-1.58-red) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
+![版本](https://img.shields.io/badge/version-0.10.36-blue) ![Python](https://img.shields.io/badge/Python-3.13-green) ![Streamlit](https://img.shields.io/badge/Streamlit-1.61-red) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
 **公开体验地址**：https://gongyijie85-ai-food-scanner-app-w4mpmt.streamlit.app/
 
@@ -42,6 +42,12 @@
 
 ## 最新更新
 
+- **v0.10.36（2026-08-14）**：评测工具补充 Q7 指标口径 + 修正 head 精度。`research/eval_model_spec.md` 为 CER / 项级召回 / head 精度 / tail 召回 / 衰减曲线给出精确公式、分母与边界；`research/eval_model.py` 将 head 精度按真 precision（TP/(TP+FP)）实现（原实现实为召回），抽纯函数 `compute_head_precision` 并新增 4 项测试。`pytest` 223 项通过。
+- **v0.10.35（2026-08-14）**：新增模型识别层评测工具（L3 基线）。`research/eval_model.py` 量化格式精读衰减（CER）、长尾召回（head/tail 分层），支持难度特征分档（OpenCV 可选）、逐图评测与报告生成；新增 GT 目录 `research/golden/`、spec、纯函数测试 `tests/test_eval.py`（不调真实 API）。
+- **v0.10.34（2026-08-14）**：营养成分评分规则校准（ADR-0001）。支持计量基准识别与统一换算（per_serving→per_100g）；钠/脂肪用 NRV%、糖用 g/100g 分档、反式脂肪以 0.3g/100g 为硬阈值；新增饱和脂肪字段与心血管敏感项。`pytest` 205 项通过。
+- **v0.10.33（2026-08-14）**：新增研究报告 `research/nutrition-label-health-impact.md`（钠/糖/脂肪/反式脂肪健康影响，GB 28050-2011/2025 与膳食指南依据），作为营养评分校准依据。纯研究，未改业务代码。
+- **v0.10.32（2026-08-14）**：营养成分评分功能。扫描页可选拍第二张营养成分表；API 支持多图输入并输出 `nutrition_nrv`；新增营养评分函数与展示；综合分取添加剂分与营养分的较小值。`pytest` 195 项通过。
+- **v0.10.31（2026-08-14）**：交付环境搭建 + 本地运行文档更新。解决本机 `python` 指向 TRAE 沙箱环境导致 streamlit 与 starlette 版本冲突、应用无法启动的问题；新增项目内 `.venv`（Python 3.13）虚拟环境，README「本地运行」改为推荐 `.venv` 方式。真实 MiMo API 识别、UI 端到端（法律同意→引导→扫描→结果→历史→健康档案）全链路验证通过；`pytest` 177 项通过。
 - **v0.10.30（2026-08-14）**：历史记录封装为 `HistoryStore`（无功能变更）。`utils/history.py` 新增 `HistoryStore` 类，收敛 summary/full 双通道读写（路径拼接、`@st.cache_data` 缓存、最近 N 条截断、`.clear()` 全部下沉进类内）；公开函数签名不变，文件命名沿用（历史数据不丢失）。`pytest` 177 项通过。
 - **v0.10.29（2026-08-14）**：拆分 api.py（无功能变更）。`utils/score.py` 新增 `enrich_additive_levels()` 纯函数，`parse_result` 委托它做 GB 2760 等级填充，api.py 不再直接依赖匹配器。`pytest` 174 项通过。
 - **v0.10.28（2026-08-14）**：清除死代码（无功能变更）。删除 `check_drug_food_conflicts()` 与 `load_gb2760_risk()`（已被 `HealthWarningEngine` 取代），同步清理对应测试与 import。`pytest` 171 项通过。
@@ -191,23 +197,38 @@ Yuka（8000 万用户）、薄荷健康、营养盒子、Foodvisor、MyFitnessPa
 
 ## 本地运行
 
+> **推荐用项目内 `.venv` 虚拟环境**（避免与本机其他 Python / TRAE 沙箱环境冲突，保证依赖版本一致）。
+
 ```bash
 # 1. 克隆仓库
 git clone https://github.com/gongyijie85/ai-food-scanner.git
 cd ai-food-scanner
 
-# 2. 安装依赖（推荐清华源）
-pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+# 2. 创建 Python 3.13 虚拟环境（Windows 用 python 或 py -3.13）
+python -m venv .venv
 
-# 3. 配置 API 密钥（推荐 .env）
+# 3. 安装依赖（推荐清华源）
+# Windows：
+.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+# macOS / Linux：
+# .venv/bin/python -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+
+# 4. 配置 API 密钥（推荐 .env）
 cp .env.example .env
 # 编辑 .env，填入你的 MiMo Token Plan 密钥：
 # MIMO_API_KEY=tp-你的密钥
 
-# 4. 启动
-streamlit run app.py
+# 5. 启动（用虚拟环境里的 streamlit，避免用全局 python）
+# Windows：
+.venv\Scripts\python.exe -m streamlit run app.py --server.fileWatcherType poll
+# macOS / Linux：
+# .venv/bin/python -m streamlit run app.py --server.fileWatcherType poll
 # 浏览器打开 http://localhost:8501
 ```
+
+> **为什么用 `.venv`？** 如果你本机的 `python` 指向了其他环境（例如 TRAE 沙箱虚拟环境），可能出现 `streamlit` 与 `starlette` 版本冲突，导致应用无法启动（报错 `ImportError: DEFAULT_EXCLUDED_CONTENT_TYPES`）。使用项目内 `.venv` 可彻底隔离，一键复现稳定环境。
+>
+> **`--server.fileWatcherType poll`** 确保本地文件变更能被 Streamlit 检测到并自动热重载。
 
 ---
 

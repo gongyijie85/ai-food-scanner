@@ -1,6 +1,84 @@
 # 变更日志
 
-## v0.10.30 - 2026-08-14
+## v0.10.36 - 2026-08-14
+
+### 评测工具：补充 Q7 指标口径 + head 精度修正
+
+按设计树推荐 A 处理 Q5/Q6（难度规则打分、head/tail 按 GB2760 库切分，此前已落地），本次聚焦 Q7 指标口径。
+
+- **补充 Q7 指标口径**（[eval_model_spec.md](file:///d:/GBT/ai-food-scanner/research/eval_model_spec.md#L68-L86)）：为 CER / 项级召回 / head 精度 / tail 召回 / 衰减曲线给出精确公式、分母与边界条件
+  - CER = 编辑距离(gt,pred)/len(gt)，0=全对、1=全错，含空文本边界
+  - item_recall = GT 添加剂被识别比例；tail_recall = GT 库外项被识别比例
+  - head_precision 定义为**真 precision**：pred_lib 中确属 GT head 的比例（TP/(TP+FP)）
+- **head 精度修正**（[eval_model.py](file:///d:/GBT/ai-food-scanner/research/eval_model.py#L302-L319)）：原实现实为"head 召回"（GT head 命中数/GT head 数），与"精度"口径不符；现抽纯函数 `compute_head_precision`，按识别出的在库项计真 precision，gt_head 或 pred_lib 为空时返回 None
+- **测试**：新增 4 项 `compute_head_precision` 用例（真 precision 计 FP、忽略库外预测、空 GT head、pred_lib 空）
+- **验证**：`py_compile` 通过；`pytest` 223 项通过（原 205 + 18 项评测纯函数）
+
+## v0.10.35 - 2026-08-14
+
+### 模型识别层评测工具（eval_model.py）
+
+构建 L3 分层评测基线，量化格式精读衰减（CER）、长尾召回（head/tail 分层）。按 grill-with-docs → spec → tickets → implement 流程落地。
+
+- **新增主脚本** `research/eval_model.py`：难度特征分档（OpenCV 可选/Pillow 回退）、CER 计算（Levenshtein）、head/tail 判定、逐图评测与报告生成；支持 `--limit N` / `--features-only` / `--report`
+- **新增 GT 目录** `research/golden/`：`README.md` 说明格式 + `test_label_gt.json` 样例
+- **新增 spec** `research/eval_model_spec.md`：目标、决策（Q1-Q7 推荐 A）、难度分档算法、指标口径、head/tail 判定、边界
+- **新增测试** `tests/test_eval.py`：难度打分、难度分档阈值、CER 边界、head/tail 切分（含枚举 status）
+- **原则**：纯函数可单测、CI 不调真实 API、不修改业务代码
+
+## v0.10.34 - 2026-08-14
+
+### 营养成分评分规则校准（ADR-0001：营养数据模型扩展）
+
+依据 `research/nutrition-label-health-impact.md` 校准，经 grilling 设计树确认 8 项决策后落地。
+
+- **数据模型扩展**（[ADR-0001](file:///d:/GBT/ai-food-scanner/docs/adr/adr-0001-nutrition-model.md)）：`nutrition_nrv` 支持计量基准识别与统一换算
+  - 新结构 `{"basis":"per_100g"|"per_serving","serving_size":float,"钠":{"nrv":20},"糖":{"g":12},...}`
+  - 兼容旧平铺 NRV 数字（向后兼容历史记录）
+- **计量基准换算**（[`_normalize_nutrition_nrv`](file:///d:/GBT/ai-food-scanner/utils/api.py#L493-L561)）：识别"每100g"/"每份"，per_serving 统一换算成每100g 口径
+- **评分口径混合**（[`compute_score_from_nutrition`](file:///d:/GBT/ai-food-scanner/utils/score.py#L109-L173)）：
+  - 钠/脂肪用 NRV%（无 NRV 时用 g/100g 换算等价 NRV）
+  - 糖用 g/100g 分档（<5 不扣、5-12 扣 8、>12 扣 25）——替代原 NRV% 口径
+  - 反式脂肪以 0.3g/100g 为硬阈值（≤0.3 符合"0"声称不扣，>0.3 扣 25）——替代原">0 即扣"
+  - 新增饱和脂肪字段，脑梗/心血管敏感项补入
+- **提示词更新**（[api.py](file:///d:/GBT/ai-food-scanner/utils/api.py#L154)）：让模型先识别计量基准，钠/脂肪给 NRV%，糖/反式/饱和脂肪给 g
+- **展示适配**（[nutrition_bars.py](file:///d:/GBT/ai-food-scanner/components/nutrition_bars.py)）：统一"每100克"口径，反式脂肪≤0.3g 显示"符合0标准"
+- **健康警告引擎**（[health_warning_engine.py](file:///d:/GBT/ai-food-scanner/services/health_warning_engine.py)）：适配新结构，反式脂肪 0.3 阈值、糖 12g 阈值、新增饱和脂肪提示
+- **测试**：新增 10 项（新结构评分、换算、阈值边界、饱和脂肪），更新 6 项旧断言
+- **验证**：`py_compile` 通过；`pytest` 205 项通过（原 195 + 新增 10）
+
+## v0.10.33 - 2026-08-14
+
+### 研究：营养成分表各指标对健康的影响（营养评分校准依据）
+
+- **新增研究报告** `research/nutrition-label-health-impact.md`：基于 GB 28050-2011/2025、中国居民膳食指南（2022）、中国高血压防治指南（2024）、WHO 钠/游离糖/反式脂肪指南等一手来源，逐项研究钠/糖/脂肪/反式脂肪/能量/蛋白质/碳水对健康的影响，并给出营养评分规则校准建议。
+- **关键研究结论**：①糖与反式脂肪在 GB 28050-2011 中无 NRV，现行"糖 NRV%、反式脂肪 NRV%"评分口径不属于国标参考值，建议改用绝对含量（g/100g）；②反式脂肪"0"界限值为 0.3g/100g，现行"反式脂肪>0 即扣 25"过度严格，建议以 >0.3g/100g 为硬阈值；③脑梗/心血管敏感项建议补充"饱和脂肪"；④前瞻 GB 28050-2025（糖、饱和脂肪强制标示，2027-03-16 实施）。
+- 本项为纯研究，未改动任何功能代码。
+
+## v0.10.32 - 2026-08-14
+
+### 营养成分评分功能（可选第二张图）
+
+- **新功能：可选第二张营养成分表照片**（[scan.py](file:///d:/GBT/ai-food-scanner/pages/scan.py)）：上传配料表后可选拍一张营养成分表，不选不影响识别流程。第二张图单独校验格式和大小，适老化文字说明"可选，分析更准"
+- **API 支持多图输入**（[call_api](file:///d:/GBT/ai-food-scanner/utils/api.py#L191-L263)）：`image_b64` 参数兼容单个 str 或 list[str]，多图时自动组装图片数组发送。提示词新增 `nutrition_nrv` 字段说明，只取钠/糖/脂肪 NRV%，无图时不输出该字段
+- **营养成分键名归一化**（[`_normalize_nutrition_nrv`](file:///d:/GBT/ai-food-scanner/utils/api.py#L465-L495)）：过滤能量/蛋白质/碳水化合物等非评分字段，只保留钠/糖/脂肪/反式脂肪，数值范围 0-200 校验
+- **营养评分函数**（[`compute_score_from_nutrition`](file:///d:/GBT/ai-food-scanner/utils/score.py#L60-L105)）：钠/糖/脂肪 NRV%<5 不扣、5-20 扣 8、>20 扣 25；反式脂肪>0 扣 25；特殊人群额外扣 4（糖尿病→糖、高血压→钠、脑梗/心血管→脂肪+反式脂肪）
+- **评分融合**（[parse_result](file:///d:/GBT/ai-food-scanner/utils/api.py#L830-L841)）：取 min(添加剂分, 营养分) 作为最终总分，保留 `nutrition_score` 字段供独立展示
+- **营养参考分展示**（[nutrition_bars.py](file:///d:/GBT/ai-food-scanner/components/nutrition_bars.py#L17-L24)）：营养成分卡片标题旁显示"营养参考 XX 分"小标签，不推翻添加剂主结论
+- **健康警告引擎接入营养数据**（[`_check_nutrition_risks`](file:///d:/GBT/ai-food-scanner/services/health_warning_engine.py#L298-L357)）：高糖/高钠/反式脂肪对特定人群给出更具体的含量警告（替代原"请查看营养成分表"笼统文案）
+- **测试**：新增 18 项（`TestComputeScoreFromNutrition` 9 项 + `TestNutritionNormalizeAndFusion` 3 项 + `TestNutritionRisks` 6 项）
+- **验证**：`py_compile` 通过；`pytest` 195 项通过（原 177 + 新增 18）
+
+## v0.10.31 - 2026-08-14
+
+### 交付环境搭建 + 真实业务全链路验证（可日常使用）
+
+- **环境修复（交付前置）**：解决系统 `python` 指向 TRAE 沙箱虚拟环境导致 streamlit 1.60 + starlette 0.35 版本冲突（`ImportError: DEFAULT_EXCLUDED_CONTENT_TYPES`）无法启动的问题。在项目内新建 `.venv`（Python 3.13），安装 `requirements.txt` 依赖，运行正常。
+- **真实识别链路验证**：用 `test_label.jpg` 直接调用真实 MiMo API，返回正常 JSON（产品名、配料、添加剂、建议），评分引擎正确工作（score 92，焦亚硫酸钠识别为注意级）。
+- **UI 端到端验证（playwright）**：法律同意页 checkbox → 4 步引导 → 首页 → 上传真实图片 → AI 识别 → 结果页 → 历史页 → 健康档案页，全流程通过。结果页正确展示产品名、添加剂分级、个性化建议、语音播报、免责声明。
+- **确认非 bug**：法律同意页 checkbox 与引导流程在真实点击下完全正常（此前 `browser_use` 子代理报拦截为自动化技术限制，非应用缺陷）。
+- **已知风险（未修复）**：`components/voice_panel.py` 使用 `st.components.v1.html`，streamlit 1.61 仍支持但未来版本将移除（官方提示 2026-06-01 后弃用）；当前版本功能正常，仅记录待后续迁移到 `st.iframe`。
+- **验证**：`py_compile` 通过；`pytest` 177 项通过；`app.py` 版本头同步更新至此版本。
 
 ### 历史记录封装为 HistoryStore（无功能变更）
 

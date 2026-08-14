@@ -10,6 +10,9 @@ venv/
 env/
 ENV/
 
+# 测试产物
+smoke_artifacts/
+
 # 系统文件
 .DS_Store
 Thumbs.db
