@@ -8,6 +8,8 @@ import html
 import streamlit as st
 import streamlit.components.v1 as components
 
+from services.tts_engine import synthesize_mp3
+
 _tts_counter = 0
 
 
@@ -19,11 +21,6 @@ def _next_tts_id(prefix: str) -> str:
 
 def _text_to_b64(text: str) -> str:
     return base64.b64encode((text or "").encode("utf-8")).decode("ascii")
-
-
-def _render_tts_namespace():
-    """兼容 app.py 调用；语音逻辑已自包含。"""
-    return
 
 
 def _preload_tts_voices():
@@ -60,12 +57,10 @@ def voice_control_panel(
     if button_text and "慢" in str(button_text):
         pass
 
-    # 尝试生成更自然的 MP3（edge-tts）
+    # 尝试生成更自然的 MP3（edge-tts；未安装时 synthesize_mp3 内部返回 None）
     audio_b64 = ""
     engine_label = "系统语音"
     try:
-        from services.tts_engine import synthesize_mp3
-
         # 语速：edge 用 rate 字符串，浏览器用数字
         mp3 = synthesize_mp3(text)
         if mp3:

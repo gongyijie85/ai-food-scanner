@@ -189,19 +189,26 @@ def show_history(switch_page_func, safe_func, max_items: int = 3):
     if not history:
         st.caption("暂无记录")
         return
-    from utils.display import history_band_for_item
+    from utils.display import build_history_row_label, history_band_for_item
 
     for idx, item in enumerate(history[:max_items]):
         status, status_text, _ = history_band_for_item(item)
         # 简短时间显示（YYYY-MM-DD HH:MM），适老化不显示秒
         ts = item.get("timestamp", "")
         time_str = ts[:16].replace("T", " ") if ts else ""
-        # 类型标签：保健食品 / 食品
+        # 类型标签：保健食品 / 食品；行标签委托共享构建器（无 emoji，
+        # 侧边栏用 marker 上色；数量后缀与页面版一致为「种」）
         type_tag = "保健食品" if item.get("type") == "supplement" else "食品"
-        name = safe_func(item.get("product_name", "未知"))
-        label = (
-            f"{name} [{type_tag}]\n"
-            f"{status_text} · {item.get('additives_count', 0)}种 · {time_str}"
+        name = item.get("product_name", "未知")
+        label = build_history_row_label(
+            name,
+            status_text,
+            item.get("additives_count", 0),
+            time_str,
+            type_tag=type_tag,
+            include_emoji=False,
+            count_suffix="种",
+            safe_func=safe_func,
         )
         # 用 marker 给样式提供状态色，整行按钮点击查看详情
         st.markdown(

@@ -191,3 +191,51 @@ def filter_history_entries(
             continue
         out.append((idx, item))
     return out
+
+
+def build_history_row_label(
+    name: str,
+    status_text: str,
+    additives_count: int,
+    ts: str,
+    *,
+    max_name_len: int | None = None,
+    type_tag: str = "",
+    include_emoji: bool = True,
+    count_suffix: str = "种添加剂",
+    safe_func=None,
+) -> str:
+    """构造历史行整行按钮的纯文本标签（无分数主叙事）.
+
+    首页（home.py）/ 历史页（history.py）/ 侧边栏（show_history）共用，
+    统一 emoji 状态映射与模板，避免三处漂移。
+
+    参数：
+        name: 产品名
+        status_text: history_band_for_item 返回的状态文案（如「暂无高关注」）
+        additives_count: 添加剂数量
+        ts: 时间显示串
+        max_name_len: 可选，产品名截断长度（如历史页 18）
+        type_tag: 可选，类型标签（如「保健食品」），有值则拼在名字后
+        include_emoji: 是否前置状态 emoji（侧边栏用 marker 上色，可关）
+        count_suffix: 数量后缀（历史页/首页「种添加剂」，侧边栏「种」）
+        safe_func: 可选转义函数（如 utils.security._safe），默认不转义
+    """
+    if status_text in ("较省心", "暂无高关注"):
+        status_emoji = "🟢"
+    elif status_text in ("建议少吃", "需重点看"):
+        status_emoji = "🔴"
+    else:
+        status_emoji = "🟠"
+    display_name = name
+    if max_name_len:
+        display_name = short_product_name(name, max_len=max_name_len)
+    if safe_func is not None:
+        display_name = safe_func(display_name)
+    if type_tag:
+        display_name = f"{display_name} [{type_tag}]"
+    prefix = f"{status_emoji} " if include_emoji else ""
+    return (
+        f"{prefix}{display_name}\n"
+        f"{status_text} · {additives_count}{count_suffix} · {ts}"
+    )

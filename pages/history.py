@@ -14,6 +14,7 @@ from components import (
 )
 from utils.api import MODEL_NAME
 from utils.display import (
+    build_history_row_label,
     filter_history_entries,
     format_scan_time,
     history_band_for_item,
@@ -31,16 +32,13 @@ def _history_row_label(score, status_text, bar_color, name, additives_count, ts)
     """
     _ = score
     _ = bar_color
-    if status_text in ("较省心", "暂无高关注"):
-        status_emoji = "🟢"
-    elif status_text in ("建议少吃", "需重点看"):
-        status_emoji = "🔴"
-    else:
-        status_emoji = "🟠"
-    safe_name = _safe(short_product_name(name, max_len=18))
-    return (
-        f"{status_emoji} {safe_name}\n"
-        f"{status_text} · {additives_count}种添加剂 · {ts}"
+    return build_history_row_label(
+        name,
+        status_text,
+        additives_count,
+        ts,
+        max_name_len=18,
+        safe_func=_safe,
     )
 
 

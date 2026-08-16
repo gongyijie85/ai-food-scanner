@@ -22,7 +22,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 import streamlit as st
 from dotenv import load_dotenv
 
-from components import _preload_tts_voices, _render_tts_namespace
+from components import _preload_tts_voices
 from components.navigation import render_navigation
 from pages import (
     render_detail_page,
@@ -250,8 +250,6 @@ def main():
     )
     inject_css()
     _preload_tts_voices()
-    # 提前注入全局 TTS 命名空间，避免页面刚加载时点击播报提示"组件加载中"
-    _render_tts_namespace()
 
     # 检测设备类型并注入 CSS class，供 .device-mobile / .device-desktop 样式规则使用
     from utils.app_state import set_device_type

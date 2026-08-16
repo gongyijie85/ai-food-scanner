@@ -19,7 +19,6 @@ from components.top_nav import render_top_nav
 from components.voice_panel import (
     _next_tts_id,
     _preload_tts_voices,
-    _render_tts_namespace,
     voice_control_panel,
 )
 
@@ -34,7 +33,6 @@ __all__ = [
     "_preload_tts_voices",
     "_render_additive_card",
     "_render_score_hero",
-    "_render_tts_namespace",
     "render_empty_state",
     "render_error",
     "render_feedback_entry",

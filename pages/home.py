@@ -4,7 +4,7 @@ import streamlit as st
 
 from components import render_top_nav
 from components.user_guide import render_user_guide
-from utils.display import history_band_for_item
+from utils.display import build_history_row_label, history_band_for_item
 from utils.helpers import switch_page
 from utils.history import load_history
 from utils.security import _safe
@@ -20,16 +20,8 @@ def _history_button_label(
     _ = score
     _ = bar_color
     _ = item
-    if status_text in ("较省心", "暂无高关注"):
-        status_emoji = "🟢"
-    elif status_text in ("建议少吃", "需重点看"):
-        status_emoji = "🔴"
-    else:
-        status_emoji = "🟠"
-    safe_name = _safe(name)
-    return (
-        f"{status_emoji} {safe_name}\n"
-        f"{status_text} · {additives_count}种添加剂 · {ts}"
+    return build_history_row_label(
+        name, status_text, additives_count, ts, safe_func=_safe
     )
 
 
