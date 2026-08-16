@@ -2,7 +2,7 @@
 
 > 老人打开手机，拍照配料表，**3 秒内语音读出**配料风险，帮助看懂包装上的添加剂。
 
-![版本](https://img.shields.io/badge/version-0.10.36-blue) ![Python](https://img.shields.io/badge/Python-3.13-green) ![Streamlit](https://img.shields.io/badge/Streamlit-1.61-red) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
+![版本](https://img.shields.io/badge/version-0.10.37-blue) ![Python](https://img.shields.io/badge/Python-3.13-green) ![Streamlit](https://img.shields.io/badge/Streamlit-1.61-red) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
 **公开体验地址**：https://gongyijie85-ai-food-scanner-app-w4mpmt.streamlit.app/
 
@@ -42,6 +42,7 @@
 
 ## 最新更新
 
+- **v0.10.37（2026-08-16）**：架构加深（7 个深 Module/seam 落地，行为不变 + 修 2 个潜伏 bug）。识别管道收成 recognize() 单入口（ADR-0002，删除全局错误状态）；会话状态收进可注入 app_state 模块（两套档案 dict 合一）；结果分析统一 seam（修校正 score 陈旧与回放分叉）；健康规则单一事实来源；历史行标签统一；死代码清理；修复 app.py docstring 编译错误。pytest 271 项通过 + Playwright 冒烟全链路通过。
 - **v0.10.36（2026-08-14）**：评测工具补充 Q7 指标口径 + 修正 head 精度。`research/eval_model_spec.md` 为 CER / 项级召回 / head 精度 / tail 召回 / 衰减曲线给出精确公式、分母与边界；`research/eval_model.py` 将 head 精度按真 precision（TP/(TP+FP)）实现（原实现实为召回），抽纯函数 `compute_head_precision` 并新增 4 项测试。`pytest` 223 项通过。
 - **v0.10.35（2026-08-14）**：新增模型识别层评测工具（L3 基线）。`research/eval_model.py` 量化格式精读衰减（CER）、长尾召回（head/tail 分层），支持难度特征分档（OpenCV 可选）、逐图评测与报告生成；新增 GT 目录 `research/golden/`、spec、纯函数测试 `tests/test_eval.py`（不调真实 API）。
 - **v0.10.34（2026-08-14）**：营养成分评分规则校准（ADR-0001）。支持计量基准识别与统一换算（per_serving→per_100g）；钠/脂肪用 NRV%、糖用 g/100g 分档、反式脂肪以 0.3g/100g 为硬阈值；新增饱和脂肪字段与心血管敏感项。`pytest` 205 项通过。

@@ -1,5 +1,20 @@
 # 变更日志
 
+## v0.10.37 - 2026-08-16
+
+### 架构加深：7 个深 Module / seam 落地（improve-codebase-architecture）
+
+依据架构评审（7 候选卡）与 grilling 决策逐张落地，行为不变并修复 2 个潜伏 bug。271 项 pytest、flake8/black、Playwright 冒烟全链路验证通过。
+
+- **识别管道收成一个深 Module**（ADR-0002，utils/api.py）：单一入口 recognize()，encode→prompt→call/fallback→normalize→parse→enrich→score 收进实现；删除模块级全局 _last_api_error，错误改由 ApiError + RecognitionResult.error_kind 类型化传递；传输函数降为文档化内部 seam（research/eval_model.py 签名不变）；修复 generic 错误分类此前被页面误归类为 network
+- **会话状态收进可注入模块**（utils/app_state.py）：15 个领域键类型化收编，session 容器可注入（页面逻辑可脱离 Streamlit 测试）；health_profile + user_profile 两套并行档案 dict 合一；widget 键按约定留在组件渲染处
+- **结果分析统一 seam**（utils/result_analysis.py）：analyze_result() 供 live 结果页与历史详情回放共用；修复校正排除添加剂后 score 陈旧、详情页回放缺失个人警告；抽共享 rescore_result 保证 score/level 不变量
+- **健康规则单一事实来源**（services/health_rules.py）：营养取值器三处合一；人群敏感映射与阈值常量（糖 12 / 钠 20 / 反式 0.3）评分与警告共享
+- **历史行标签统一构建器**（build_history_row_label）：home / history / 侧边栏三处重复的 emoji 映射与模板合一
+- **死代码清理**：display.py 生产死三件套 + TTS no-op 兼容入口删除
+- **修复**：app.py docstring 截断导致的编译错误（3492161 引入，此前 streamlit run 直接崩）；冒烟测试三处与 UI 改版脱节的失联断言
+- **测试**：新增 61 项（seam 级 + 状态 + 规则 + 标签一致性），271 项全绿
+
 ## v0.10.36 - 2026-08-14
 
 ### 评测工具：补充 Q7 指标口径 + head 精度修正
