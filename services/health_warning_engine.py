@@ -11,6 +11,7 @@ from services.health_rules import (
     TRANS_FAT_HIGH_G,
     get_nutrition_value,
     group_hits_warnings,
+    sensitivity_keys_for_group,
 )
 
 
@@ -322,9 +323,15 @@ class HealthWarningEngine:
             value, _kind = get_nutrition_value(nrv, key)
             return value
 
-        # 高糖：糖尿病人群 + 糖 > 12g/100g（国标高糖阈值，共享常量）
+        def _group_sensitive(group: str, *keys: str) -> bool:
+            """人群是否对该营养键敏感（共享 NUTRITION_SENSITIVITY 映射）. """
+            return group in user_groups and any(
+                k in sensitivity_keys_for_group(group) for k in keys
+            )
+
+        # 高糖：糖尿病人群 + 糖 > 12g/100g（国标高糖阈值，共享常量 + 共享映射）
         sugar = _val("糖")
-        if sugar is not None and sugar > SUGAR_HIGH_G and "糖尿病" in user_groups:
+        if sugar is not None and sugar > SUGAR_HIGH_G and _group_sensitive("糖尿病", "糖"):
             warnings.append(
                 HealthWarning(
                     category="ingredient_risk",
@@ -336,9 +343,13 @@ class HealthWarningEngine:
                     ),
                 )
             )
-        # 高钠：高血压人群 + 钠 NRV% > 20（或换算等价，共享常量）
+        # 高钠：高血压人群 + 钠 NRV% > 20（或换算等价，共享常量 + 共享映射）
         sodium = _val("钠")
-        if sodium is not None and sodium > SODIUM_HIGH_NRV and "高血压" in user_groups:
+        if (
+            sodium is not None
+            and sodium > SODIUM_HIGH_NRV
+            and _group_sensitive("高血压", "钠")
+        ):
             na_item = nrv.get("钠")
             is_nrv = isinstance(na_item, dict) and na_item.get("nrv") is not None
             label = (
@@ -360,7 +371,11 @@ class HealthWarningEngine:
         # 反式脂肪：>0.3g/100g 才提示（符合国标"0"声称不提示，共享常量）
         trans = _val("反式脂肪")
         if trans is not None and trans > TRANS_FAT_HIGH_G:
-            severity = "high" if "脑梗/心血管" in user_groups else "medium"
+            severity = (
+                "high"
+                if _group_sensitive("脑梗/心血管", "反式脂肪")
+                else "medium"
+            )
             warnings.append(
                 HealthWarning(
                     category="ingredient_risk",
@@ -372,12 +387,12 @@ class HealthWarningEngine:
                     ),
                 )
             )
-        # 饱和脂肪：心血管人群 + >0 提示（共享常量）
+        # 饱和脂肪：心血管人群 + >0 提示（共享常量 + 共享映射）
         sat = _val("饱和脂肪")
         if (
             sat is not None
             and sat > SATURATED_FAT_PRESENT
-            and "脑梗/心血管" in user_groups
+            and _group_sensitive("脑梗/心血管", "饱和脂肪")
         ):
             warnings.append(
                 HealthWarning(

@@ -5,17 +5,6 @@ import streamlit as st
 from utils.security import _safe
 
 
-def _get_metric(nrv: dict, key: str):
-    """从归一化结构取某指标，返回 (数值, kind). kind='nrv'|'g'|None.
-
-    委托共享规则模块（services/health_rules.get_nutrition_value），
-    与评分/警告引擎同一取值逻辑。
-    """
-    from services.health_rules import get_nutrition_value
-
-    return get_nutrition_value(nrv, key)
-
-
 def render_nutrition_bars(result):
     """营养成分可视化条（钠/糖/脂肪等）.
 
@@ -41,9 +30,11 @@ def render_nutrition_bars(result):
         ("反式脂肪", "g"),
         ("饱和脂肪", "g"),
     ]
+    from services.health_rules import get_nutrition_value
+
     items = []  # (显示名, 数值, kind, 单位后缀)
     for key, pref_kind in metric_specs:
-        val, kind = _get_metric(nrv, key)
+        val, kind = get_nutrition_value(nrv, key)
         if val is None or val < 0:
             continue
         items.append((key, val, kind))

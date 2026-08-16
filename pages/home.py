@@ -18,10 +18,16 @@ def _history_button_label(
     score / bar_color 保留签名兼容。
     """
     _ = score
-    _ = bar_color
     _ = item
+    # tone 由 history_band_for_item 的色值反推（display 模块自己的常量）
+    tone = {"#43A047": "safe", "#E53935": "danger"}.get(bar_color, "caution")
     return build_history_row_label(
-        name, status_text, additives_count, ts, safe_func=_safe
+        name,
+        status_text,
+        additives_count,
+        ts,
+        tone=tone,
+        safe_func=_safe,
     )
 
 

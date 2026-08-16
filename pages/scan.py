@@ -6,18 +6,22 @@ from PIL import Image
 from components import render_top_nav
 from components.scan_guide import render_scan_fail_block, render_scan_guide_block
 from components.user_guide import render_user_guide
-from utils.api import MODEL_NAME, get_api_key, recognize
+from utils.api import MODEL_NAME, recognize
 from utils.helpers import switch_page
 from utils.history import add_history, load_history
 from utils.security import _safe
 
 
 def _scan_common_setup():
-    """扫描页通用前置：读取档案、API key、上传组件 key."""
+    """扫描页通用前置：读取档案、上传组件 key.
+
+    API 密钥不在此处读取：识别管道 recognize() 内部取 key，缺失时返回
+    error_kind="auth"，页面按已有 fail block 渲染（ADR-0002：页面不接触
+    传输函数）。
+    """
     from utils.app_state import get_health_groups
 
     groups = get_health_groups()
-    api_key = get_api_key()
 
     if "scan_upload_key" not in st.session_state:
         st.session_state["scan_upload_key"] = 0
@@ -25,17 +29,15 @@ def _scan_common_setup():
     uploader_key = f"scan_uploader_{key_prefix}"
     # 第二张（可选）营养成分表上传器独立 key，避免与主上传器互相干扰
     nutrition_key = f"scan_nutrition_uploader_{key_prefix}"
-    return groups, api_key, uploader_key, nutrition_key
+    return groups, uploader_key, nutrition_key
 
 
-def _scan_validate_and_recognize(uploaded, api_key, groups, nutrition_uploaded=None):
+def _scan_validate_and_recognize(uploaded, groups, nutrition_uploaded=None):
     """校验图片并调用 API 识别，成功后跳转结果页.
 
     nutrition_uploaded 为可选第二张营养成分表图片；未提供时仅按单张配料表识别。
+    API 密钥缺失由 recognize() 返回 error_kind="auth" 处理（页面渲染 fail block）。
     """
-    if not api_key:
-        st.error("API 密钥未配置，请联系管理员")
-        st.stop()
     if uploaded.size > 5 * 1024 * 1024:
         st.error("图片超过 5MB，请选择更小的图片或截图后重试")
         st.stop()
@@ -57,6 +59,7 @@ def _scan_validate_and_recognize(uploaded, api_key, groups, nutrition_uploaded=N
     stage_labels = {
         "upload": "① 正在上传图片...",
         "analyze": "② 正在分析配料表...",
+        "fallback": "主服务不可用，正在切换备用识别服务…",
         "score": "③ 正在计算评分...",
         "done": "识别完成",
     }
@@ -139,7 +142,7 @@ def render_scan_page():
     render_top_nav("扫描识别", back_target="home")
     render_user_guide("scan")
 
-    groups, api_key, uploader_key, nutrition_key = _scan_common_setup()
+    groups, uploader_key, nutrition_key = _scan_common_setup()
 
     # 失败恢复：按 auth/network/json 等分类展示（密钥问题勿说成拍糊）
     from utils.app_state import get_scan_fail_kind
@@ -249,7 +252,7 @@ def render_scan_page():
 
                 clear_scan_fail_kind()
                 _scan_validate_and_recognize(
-                    uploaded_file, api_key, groups, nutrition_uploaded=nutrition_file
+                    uploaded_file, groups, nutrition_uploaded=nutrition_file
                 )
 
     # 最近识别

@@ -66,7 +66,7 @@ def _render_inline_additive_corrections(result: dict) -> None:
 
                 updated = apply_result_corrections(result, remove_additive_names=pick)
                 # 重打分：score/level 不变量随校正后的添加剂恢复一致
-                rescore_result(updated, get_health_groups())
+                updated = rescore_result(updated, get_health_groups())
                 set_last_result(updated)
                 st.success("已更新结论")
                 st.rerun()

@@ -24,6 +24,7 @@ from services.additive_matcher import _clean_name
 from utils.score import (
     _is_blocklisted,
     compute_score_from_additives,
+    compute_score_from_nutrition,
     enrich_additive_levels,
 )
 
@@ -384,13 +385,15 @@ def _call_with_fallback(
     system_prompt,
     agnes_key=None,
     prefer_primary: str = "",
+    on_fallback=None,
 ):
     """内部编排：先主后备，返回 (raw, error_kind).
 
     默认主模型是 MiMo，备用是 Agnes。prefer_primary="agnes" 或环境变量
     PRIMARY_PROVIDER=agnes 时以 Agnes 为主（失败降级 MiMo）。
     成功：raw 非 None，error_kind=None；失败：raw=None，error_kind 为分类。
-    本函数不触碰 Streamlit（页面请走 recognize()）。
+    本函数不触碰 Streamlit（页面请走 recognize()）；
+    on_fallback 为可选回调，主模型失败切换备用时触发（页面用于提示用户）。
     """
     use_agnes_primary = prefer_primary == "agnes" or (
         os.getenv("PRIMARY_PROVIDER", "").lower() == "agnes"
@@ -414,6 +417,8 @@ def _call_with_fallback(
             raw, err_kind = None, "network"
         if api_key:
             logger.warning("Agnes 调用失败，降级到 MiMo")
+            if on_fallback:
+                on_fallback()
             try:
                 raw = call_api(api_key, image_b64, system_prompt, silent=True)
             except ApiError as e:
@@ -434,6 +439,8 @@ def _call_with_fallback(
 
     if agnes_key:
         logger.warning("MiMo 调用失败，降级到 Agnes 备用模型")
+        if on_fallback:
+            on_fallback()
         try:
             raw = call_api(
                 agnes_key,
@@ -899,24 +906,17 @@ def _generate_advice(health_groups):
 def parse_result(raw, health_groups=None):
     """解析模型返回的 JSON 文本，并对 type=food 强制按 GB 2760 库覆盖 level 和 score.
 
+    输入应为 normalize_model_output 的输出（fence 剥离 / 英文名兜底 / 别名映射
+    已在归一化层完成，ADR-0002 单一路径）；直接调用时需自行归一化。
+
     返回：解析成功返回 dict，失败返回 None（不直接调用 st.error，由调用方处理）。
     """
-    s = raw.strip()
-    if s.startswith("```"):
-        s = s.strip("`")
-        if s.lower().startswith("json"):
-            s = s[4:].strip()
     try:
-        result = json.loads(s)
+        result = json.loads(raw.strip())
     except json.JSONDecodeError:
         return None
     if not isinstance(result, dict):
         return None
-
-    # 兜底：纯英文 product_name 强制改成"该产品"（适老化）
-    name = str(result.get("product_name", ""))
-    if name and re.fullmatch(r"[A-Za-z\s\-\.\&]+", name):
-        result["product_name"] = "该产品"
 
     # 仅对普通食品做客户端本地 GB 2760 / 风险表匹配和分类
     if result.get("type") == "food":
@@ -946,8 +946,6 @@ def rescore_result(result, health_groups=None):
     # 营养评分融合：有 nutrition_nrv 时，取添加剂分与营养分较低者
     nrv = result.get("nutrition_nrv")
     if isinstance(nrv, dict) and nrv:
-        from utils.score import compute_score_from_nutrition
-
         nutrition_score = compute_score_from_nutrition(nrv, health_groups or [])
         result["nutrition_score"] = nutrition_score
         food_score = result.get("score")
@@ -1002,6 +1000,7 @@ def recognize(images, health_groups=None, *, on_stage=None, prefer_primary: str 
         system_prompt,
         agnes_key=agnes_key,
         prefer_primary=prefer_primary,
+        on_fallback=lambda: _stage("fallback"),
     )
     if raw is None:
         return RecognitionResult(None, kind or "network")

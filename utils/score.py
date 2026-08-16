@@ -65,11 +65,6 @@ def compute_score_from_additives(additives, health_groups=None):
     return max(0, min(100, score))
 
 
-def _get_nutrition_value(nrv_dict: dict, key: str):
-    """从归一化结构取某指标的值，返回 (value, kind)（委托共享规则模块）."""
-    return get_nutrition_value(nrv_dict, key)
-
-
 def _tier_deduct_nrv(val) -> int:
     """按 NRV% 分档扣分：<5 不扣、5-20 扣 8、>20 扣 25."""
     if val > SODIUM_HIGH_NRV:
@@ -119,28 +114,28 @@ def compute_score_from_nutrition(nutrition_nrv, health_groups=None):
     health_set = set(health_groups or [])
 
     # 钠：NRV% 优先，否则 g/100g 换算
-    na_v, na_k = _get_nutrition_value(nutrition_nrv, "钠")
+    na_v, na_k = get_nutrition_value(nutrition_nrv, "钠")
     if na_k == "nrv":
         score -= _tier_deduct_nrv(na_v)
     elif na_k == "g":
         score -= _tier_deduct_sodium_g(na_v)
 
     # 脂肪：NRV% 优先，否则 g/100g 换算
-    fat_v, fat_k = _get_nutrition_value(nutrition_nrv, "脂肪")
+    fat_v, fat_k = get_nutrition_value(nutrition_nrv, "脂肪")
     if fat_k == "nrv":
         score -= _tier_deduct_nrv(fat_v)
     elif fat_k == "g":
         score -= _tier_deduct_fat_g(fat_v)
 
     # 糖：g/100g 优先，无 g 则按 NRV%（旧数据兼容）
-    sugar_v, sugar_k = _get_nutrition_value(nutrition_nrv, "糖")
+    sugar_v, sugar_k = get_nutrition_value(nutrition_nrv, "糖")
     if sugar_k == "g":
         score -= _tier_deduct_sugar_g(sugar_v)
     elif sugar_k == "nrv":
         score -= _tier_deduct_nrv(sugar_v)
 
     # 反式脂肪：g/100g 0.3 阈值；旧数据按 >0 扣
-    trans_v, trans_k = _get_nutrition_value(nutrition_nrv, "反式脂肪")
+    trans_v, trans_k = get_nutrition_value(nutrition_nrv, "反式脂肪")
     if trans_k == "g":
         if trans_v > TRANS_FAT_HIGH_G:
             score -= 25
@@ -153,7 +148,7 @@ def compute_score_from_nutrition(nutrition_nrv, health_groups=None):
         if not keys:
             continue
         for k in keys:
-            v, _ = _get_nutrition_value(nutrition_nrv, k)
+            v, _ = get_nutrition_value(nutrition_nrv, k)
             if isinstance(v, (int, float)) and v > 0:
                 score -= 4
                 break

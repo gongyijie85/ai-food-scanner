@@ -35,6 +35,9 @@ from utils.app_state import (
     set_onboarded,
     set_onboarding_groups,
     set_onboarding_step,
+    clear_scan_fail_kind,
+    has_onboarding_groups,
+    init_selected_model,
     set_page,
     set_prev_page,
     set_scan_fail_kind,
@@ -182,3 +185,59 @@ class TestHistorySessionId:
 
     def test_distinct_across_sessions(self):
         assert get_history_session_id({}) != get_history_session_id({})
+
+
+class TestScanFailKindClear:
+    """clear_scan_fail_kind：扫描失败分类清除（评审回归：曾缺失导致 ImportError）."""
+
+    def test_clear_removes_key(self):
+        s = {}
+        set_scan_fail_kind("auth", s)
+        assert get_scan_fail_kind(s) == "auth"
+        clear_scan_fail_kind(s)
+        assert get_scan_fail_kind(s) is None
+
+    def test_clear_on_missing_key_is_safe(self):
+        s = {}
+        clear_scan_fail_kind(s)  # 不应抛异常
+        assert get_scan_fail_kind(s) is None
+
+    def test_set_none_equivalent_to_clear(self):
+        s = {}
+        set_scan_fail_kind("busy", s)
+        set_scan_fail_kind(None, s)
+        assert get_scan_fail_kind(s) is None
+
+
+class TestInitSelectedModel:
+    """init_selected_model：仅缺失时初始化，保留用户已选值."""
+
+    def test_missing_sets_default(self):
+        s = {}
+        init_selected_model("mimo", s)
+        assert get_selected_model(s) == "mimo"
+
+    def test_existing_value_preserved(self):
+        s = {}
+        set_selected_model("agnes", s)
+        init_selected_model("mimo", s)
+        assert get_selected_model(s) == "agnes"
+
+
+class TestHasOnboardingGroups:
+    """has_onboarding_groups：区分「缺失」与「用户清空」."""
+
+    def test_missing_false(self):
+        assert has_onboarding_groups({}) is False
+
+    def test_set_true(self):
+        s = {}
+        set_onboarding_groups(["糖尿病"], s)
+        assert has_onboarding_groups(s) is True
+
+    def test_cleared_to_empty_still_set(self):
+        """用户清空人群后键仍存在：不应被误判为缺失而重填默认值."""
+        s = {}
+        set_onboarding_groups([], s)
+        assert has_onboarding_groups(s) is True
+        assert get_onboarding_groups(s) == []

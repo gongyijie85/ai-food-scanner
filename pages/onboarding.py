@@ -11,13 +11,14 @@ def render_onboarding():
     from utils.app_state import (
         get_onboarding_groups,
         get_onboarding_step,
+        has_onboarding_groups,
         set_onboarding_groups,
         set_onboarding_step,
     )
 
     step = get_onboarding_step()
-    # 默认档案：脑梗/心血管 + 高血压（减少首次配置成本）
-    if not get_onboarding_groups():
+    # 默认档案：脑梗/心血管 + 高血压（仅在键缺失时播种，用户清空后不重填）
+    if not has_onboarding_groups():
         set_onboarding_groups(["脑梗/心血管", "高血压"])
 
     # 跳过按钮

@@ -82,6 +82,11 @@ def get_onboarding_groups(session=None) -> list:
     return list(_session(session).get("onboarding_groups", ["脑梗/心血管", "高血压"]))
 
 
+def has_onboarding_groups(session=None) -> bool:
+    """人群选择键是否已设置（区分「缺失」与「用户清空」）."""
+    return "onboarding_groups" in _session(session)
+
+
 def set_onboarding_groups(groups: list, session=None) -> None:
     _session(session)["onboarding_groups"] = list(groups)
 
@@ -128,6 +133,11 @@ def set_scan_fail_kind(kind: Optional[str], session=None) -> None:
         _session(session).pop("scan_fail_kind", None)
 
 
+def clear_scan_fail_kind(session=None) -> None:
+    """清除扫描失败分类（等效 set_scan_fail_kind(None)）."""
+    _session(session).pop("scan_fail_kind", None)
+
+
 # ---------- 历史详情导航 ----------
 
 
@@ -156,6 +166,11 @@ def get_selected_model(session=None) -> str:
 
 def set_selected_model(model: str, session=None) -> None:
     _session(session)["selected_model"] = model
+
+
+def init_selected_model(default: str = "mimo", session=None) -> None:
+    """仅在键缺失时初始化模型选择（保留用户已选值）."""
+    _session(session).setdefault("selected_model", default)
 
 
 def get_device_type(session=None) -> str:

@@ -205,6 +205,7 @@ def show_history(switch_page_func, safe_func, max_items: int = 3):
             status_text,
             item.get("additives_count", 0),
             time_str,
+            tone=status,
             type_tag=type_tag,
             include_emoji=False,
             count_suffix="种",

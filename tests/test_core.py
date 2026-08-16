@@ -174,28 +174,28 @@ class TestParseResult:
     def test_valid_json(self):
         """合法 JSON 应正确解析"""
         raw = '{"product_name": "测试产品", "score": 85, "additives": []}'
-        result = parse_result(raw)
+        result = parse_result(normalize_model_output(raw))
         assert result is not None
         assert result["product_name"] == "测试产品"
 
     def test_json_with_markdown_code_block(self):
-        """带 markdown code block 的 JSON 应正确解析"""
+        """带 markdown code block 的 JSON 应正确解析（fence 剥离在归一化层）"""
         raw = '```json\n{"product_name": "测试", "score": 90}\n```'
-        result = parse_result(raw)
+        result = parse_result(normalize_model_output(raw))
         assert result is not None
         assert result["product_name"] == "测试"
 
     def test_english_product_name_translation(self):
-        """纯英文 product_name 应翻译为'该产品'"""
+        """纯英文 product_name 应翻译为'该产品'（英文名兜底在归一化层）"""
         raw = '{"product_name": "Test Product", "score": 80}'
-        result = parse_result(raw)
+        result = parse_result(normalize_model_output(raw))
         assert result is not None
         assert result["product_name"] == "该产品"
 
     def test_invalid_json_returns_none(self):
         """JSON 解析失败应返回 None"""
         raw = "这不是 JSON"
-        result = parse_result(raw)
+        result = parse_result(normalize_model_output(raw))
         assert result is None
 
     def test_advice_template_fallback(self):
@@ -218,7 +218,7 @@ class TestParseResult:
             '{"type":"food","product_name":"测试",'
             '"additives":[{"name":"山梨酸钾"}],"advice":"适量"}'
         )
-        result = parse_result(raw)
+        result = parse_result(normalize_model_output(raw))
         assert result is not None
         a = result["additives"][0]
         assert a["level"] == "B"
@@ -379,7 +379,7 @@ class TestNutritionNormalizeAndFusion:
             '"ingredients":["水"],"additives":[],'
             '"nutrition_nrv":{"钠":3,"糖":4,"脂肪":10}}'
         )
-        result = parse_result(raw)
+        result = parse_result(normalize_model_output(raw))
         assert result is not None
         assert result["nutrition_score"] == 92
         assert result["score"] == 92  # min(100, 92)
@@ -387,7 +387,7 @@ class TestNutritionNormalizeAndFusion:
     def test_parse_result_no_nutrition_unchanged(self):
         """无 nutrition_nrv 时 score 不受影响"""
         raw = '{"type":"food","product_name":"测试","additives":[]}'
-        result = parse_result(raw)
+        result = parse_result(normalize_model_output(raw))
         assert result is not None
         assert result["score"] == 100
         assert "nutrition_score" not in result

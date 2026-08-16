@@ -271,10 +271,10 @@ def main():
         unsafe_allow_javascript=True,
     )
 
-    # 默认模型选择
-    from utils.app_state import set_selected_model
+    # 默认模型选择（仅首次缺失时初始化，保留用户已选值）
+    from utils.app_state import init_selected_model
 
-    set_selected_model("mimo")
+    init_selected_model("mimo")
 
     # 评委快速模式：URL ?demo=1 自动完成法律同意与引导
     _apply_demo_mode()

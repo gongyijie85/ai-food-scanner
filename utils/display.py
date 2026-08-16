@@ -199,6 +199,7 @@ def build_history_row_label(
     additives_count: int,
     ts: str,
     *,
+    tone: str = "",
     max_name_len: int | None = None,
     type_tag: str = "",
     include_emoji: bool = True,
@@ -215,13 +216,21 @@ def build_history_row_label(
         status_text: history_band_for_item 返回的状态文案（如「暂无高关注」）
         additives_count: 添加剂数量
         ts: 时间显示串
+        tone: history_band_for_item 返回的 tone（safe/caution/danger），
+              优先决定 emoji；缺省时按 status_text 文案推断（旧调用兼容）
         max_name_len: 可选，产品名截断长度（如历史页 18）
         type_tag: 可选，类型标签（如「保健食品」），有值则拼在名字后
         include_emoji: 是否前置状态 emoji（侧边栏用 marker 上色，可关）
         count_suffix: 数量后缀（历史页/首页「种添加剂」，侧边栏「种」）
         safe_func: 可选转义函数（如 utils.security._safe），默认不转义
     """
-    if status_text in ("较省心", "暂无高关注"):
+    if tone == "safe":
+        status_emoji = "🟢"
+    elif tone == "danger":
+        status_emoji = "🔴"
+    elif tone == "caution":
+        status_emoji = "🟠"
+    elif status_text in ("较省心", "暂无高关注"):
         status_emoji = "🟢"
     elif status_text in ("建议少吃", "需重点看"):
         status_emoji = "🔴"

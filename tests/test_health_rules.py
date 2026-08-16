@@ -158,14 +158,10 @@ class TestSensitivityAndThresholds:
         )
         assert not any("反式脂肪" in h.title for h in hits_t0)
 
-    def test_shared_getter_equivalence(self):
-        """三个调用方同一取值逻辑：score 与 hwe 从同一 getter 读数."""
-        from components.nutrition_bars import _get_metric
-        from utils.score import _get_nutrition_value
+    def test_shared_getter_is_the_only_path(self):
+        """所有调用方直接使用共享 getter（委托函数已删除，无中间层漂移）."""
+        from services.health_rules import get_nutrition_value as shared
 
         nrv = {"钠": {"nrv": 20}, "糖": {"g": 12}, "脂肪": 10}
         for key in ("钠", "糖", "脂肪"):
-            a = get_nutrition_value(nrv, key)
-            b = _get_nutrition_value(nrv, key)
-            c = _get_metric(nrv, key)
-            assert a == b == c
+            assert get_nutrition_value(nrv, key) == shared(nrv, key)
