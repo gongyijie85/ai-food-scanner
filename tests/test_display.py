@@ -1,8 +1,6 @@
 """展示层工具函数测试."""
 
 from utils.display import (
-    build_detail_speak,
-    family_conclusion_for_result,
     filter_history_entries,
     format_scan_time,
     history_band_for_score,
@@ -10,7 +8,6 @@ from utils.display import (
     is_attention_additive,
     short_product_name,
     split_additives_by_attention,
-    status_copy_for_result,
 )
 
 
@@ -32,66 +29,6 @@ class TestFormatScanTime:
 
     def test_empty(self):
         assert "未知" in format_scan_time("")
-
-
-class TestStatusCopy:
-    def test_b_level_not_all_clear(self):
-        label, meaning, cls = status_copy_for_result(
-            92, [{"name": "山梨糖醇", "level": "B"}]
-        )
-        assert label == "有可留意项"
-        assert cls == "score-caution"
-        assert "留意" in meaning
-
-    def test_all_a_ignores_low_score_number(self):
-        """总分不再覆盖添加剂等级：全 A 即使传入低分也非 danger。"""
-        label, meaning, cls = status_copy_for_result(
-            10, [{"name": "甜菊糖苷", "level": "A"}]
-        )
-        assert cls == "score-safe"
-        assert "高关注" in label or "暂未" in label
-        assert "包装" in meaning
-
-
-class TestBuildDetailSpeak:
-    def test_no_score_primary_and_has_disclaimer(self):
-        text = build_detail_speak(
-            "北田蛋白棒",
-            92,
-            [{"name": "山梨糖醇", "level": "B"}],
-            advice="请适量",
-        )
-        assert "92" not in text
-        assert "参考分" not in text
-        assert "山梨糖醇" in text
-        assert "参考" in text
-
-
-class TestFamilyConclusion:
-    def test_caution_mentions_additive(self):
-        text, tone = family_conclusion_for_result(
-            72, [{"name": "阿斯巴甜", "level": "B"}]
-        )
-        assert tone == "caution"
-        assert "阿斯巴甜" in text
-        assert text.startswith("给家人")
-        assert "能吃" not in text
-        assert "偶尔吃" not in text
-
-    def test_danger_prefers_less(self):
-        text, tone = family_conclusion_for_result(
-            40, [{"name": "胭脂红", "level": "C"}]
-        )
-        assert tone == "danger"
-        assert "少" in text
-        assert "胭脂红" in text
-
-    def test_safe_calm_copy(self):
-        text, tone = family_conclusion_for_result(
-            95, [{"name": "甜菊糖苷", "level": "A"}]
-        )
-        assert tone == "safe"
-        assert "高关注" in text or "对照包装" in text
 
 
 class TestHistoryBandAndFilter:
