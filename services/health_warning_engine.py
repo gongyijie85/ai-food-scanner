@@ -4,6 +4,14 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence
 
 from services.additive_matcher import AdditiveMatcher, MatchStatus
+from services.health_rules import (
+    SATURATED_FAT_PRESENT,
+    SODIUM_HIGH_NRV,
+    SUGAR_HIGH_G,
+    TRANS_FAT_HIGH_G,
+    get_nutrition_value,
+    group_hits_warnings,
+)
 
 
 @dataclass(frozen=True)
@@ -250,7 +258,7 @@ class HealthWarningEngine:
 
             risk = self.additive_matcher.override_repo.find(match.canonical_name)
             if risk and risk.warnings:
-                hit_groups = [w for w in risk.warnings.split("/") if w in groups]
+                hit_groups, _parsed = group_hits_warnings(risk.warnings, groups)
                 if hit_groups:
                     severity = "high" if match.level == "C" else "medium"
                     groups_str = "、".join(hit_groups)
@@ -295,7 +303,9 @@ class HealthWarningEngine:
                 )
         return warnings
 
-    def _check_nutrition_risks(self, result: Dict, profile: Dict) -> List[HealthWarning]:
+    def _check_nutrition_risks(
+        self, result: Dict, profile: Dict
+    ) -> List[HealthWarning]:
         """基于营养成分表（nutrition_nrv）给特定人群强化提示（ADR-0001）.
 
         支持新结构 {"钠": {"nrv": 20}, "糖": {"g": 12}} 与旧平铺数字。
@@ -309,18 +319,12 @@ class HealthWarningEngine:
 
         def _val(key):
             """返回指标数值（g/100g 或 NRV%），自动兼容新旧结构."""
-            v = nrv.get(key)
-            if isinstance(v, dict):
-                if "g" in v and isinstance(v["g"], (int, float)):
-                    return v["g"]
-                if "nrv" in v and isinstance(v["nrv"], (int, float)):
-                    return v["nrv"]
-                return None
-            return v if isinstance(v, (int, float)) else None
+            value, _kind = get_nutrition_value(nrv, key)
+            return value
 
-        # 高糖：糖尿病人群 + 糖 > 12g/100g（国标高糖阈值）
+        # 高糖：糖尿病人群 + 糖 > 12g/100g（国标高糖阈值，共享常量）
         sugar = _val("糖")
-        if sugar is not None and sugar > 12 and "糖尿病" in user_groups:
+        if sugar is not None and sugar > SUGAR_HIGH_G and "糖尿病" in user_groups:
             warnings.append(
                 HealthWarning(
                     category="ingredient_risk",
@@ -332,12 +336,16 @@ class HealthWarningEngine:
                     ),
                 )
             )
-        # 高钠：高血压人群 + 钠 NRV% > 20（或换算等价）
+        # 高钠：高血压人群 + 钠 NRV% > 20（或换算等价，共享常量）
         sodium = _val("钠")
-        if sodium is not None and sodium > 20 and "高血压" in user_groups:
+        if sodium is not None and sodium > SODIUM_HIGH_NRV and "高血压" in user_groups:
             na_item = nrv.get("钠")
             is_nrv = isinstance(na_item, dict) and na_item.get("nrv") is not None
-            label = f"钠的 NRV 为 {sodium:.0f}%" if is_nrv else f"每100克含钠 {sodium:.1f} 克"
+            label = (
+                f"钠的 NRV 为 {sodium:.0f}%"
+                if is_nrv
+                else f"每100克含钠 {sodium:.1f} 克"
+            )
             warnings.append(
                 HealthWarning(
                     category="ingredient_risk",
@@ -349,9 +357,9 @@ class HealthWarningEngine:
                     ),
                 )
             )
-        # 反式脂肪：>0.3g/100g 才提示（符合国标"0"声称不提示）
+        # 反式脂肪：>0.3g/100g 才提示（符合国标"0"声称不提示，共享常量）
         trans = _val("反式脂肪")
-        if trans is not None and trans > 0.3:
+        if trans is not None and trans > TRANS_FAT_HIGH_G:
             severity = "high" if "脑梗/心血管" in user_groups else "medium"
             warnings.append(
                 HealthWarning(
@@ -364,9 +372,13 @@ class HealthWarningEngine:
                     ),
                 )
             )
-        # 饱和脂肪：心血管人群 + >0 提示
+        # 饱和脂肪：心血管人群 + >0 提示（共享常量）
         sat = _val("饱和脂肪")
-        if sat is not None and sat > 0 and "脑梗/心血管" in user_groups:
+        if (
+            sat is not None
+            and sat > SATURATED_FAT_PRESENT
+            and "脑梗/心血管" in user_groups
+        ):
             warnings.append(
                 HealthWarning(
                     category="ingredient_risk",

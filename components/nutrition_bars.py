@@ -6,17 +6,14 @@ from utils.security import _safe
 
 
 def _get_metric(nrv: dict, key: str):
-    """从归一化结构取某指标，返回 (数值, kind). kind='nrv'|'g'|None."""
-    val = nrv.get(key)
-    if isinstance(val, dict):
-        if "g" in val and isinstance(val["g"], (int, float)):
-            return val["g"], "g"
-        if "nrv" in val and isinstance(val["nrv"], (int, float)):
-            return val["nrv"], "nrv"
-        return None, None
-    if isinstance(val, (int, float)):
-        return val, "nrv"
-    return None, None
+    """从归一化结构取某指标，返回 (数值, kind). kind='nrv'|'g'|None.
+
+    委托共享规则模块（services/health_rules.get_nutrition_value），
+    与评分/警告引擎同一取值逻辑。
+    """
+    from services.health_rules import get_nutrition_value
+
+    return get_nutrition_value(nrv, key)
 
 
 def render_nutrition_bars(result):

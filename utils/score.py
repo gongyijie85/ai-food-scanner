@@ -5,9 +5,16 @@ from services.additive_matcher import (
     is_supplement_excipient,
     MatchStatus,
 )
+from services.health_rules import (
+    SODIUM_HIGH_NRV,
+    SUGAR_HIGH_G,
+    TRANS_FAT_HIGH_G,
+    get_nutrition_value,
+    group_hits_warnings,
+    sensitivity_keys_for_group,
+)
 from utils.data import (
     get_additive_matcher,
-    load_health_data,
 )
 
 # 评分公式常量（A=绿/B=黄/C=红）
@@ -49,7 +56,8 @@ def compute_score_from_additives(additives, health_groups=None):
         # 特殊人群敏感性（如糖尿病/高血压 + 命中 warnings）
         risk = _MATCHER.override_repo.find(match.canonical_name)
         if risk and risk.warnings:
-            if any(w in health_set for w in risk.warnings.split("/")):
+            hits, _parsed = group_hits_warnings(risk.warnings, health_set)
+            if hits:
                 score -= 4
     # C 级密度惩罚：高风险添加剂过多时额外扣分
     if c_level_count >= C_LEVEL_DENSITY_THRESHOLD:
@@ -58,29 +66,13 @@ def compute_score_from_additives(additives, health_groups=None):
 
 
 def _get_nutrition_value(nrv_dict: dict, key: str):
-    """从归一化结构取某指标的值，返回 (value, kind).
-
-    kind:
-    - 'nrv'：NRV% 数字（旧平铺格式或 {"nrv": x}）
-    - 'g'：绝对含量 g/100g（{"g": x}）
-    - None：无该指标数据
-    兼容旧平铺 NRV 数字（{"钠": 20}），新结构用 {"钠": {"nrv": 20}} / {"糖": {"g": 12}}。
-    """
-    v = nrv_dict.get(key)
-    if isinstance(v, dict):
-        if "g" in v and isinstance(v["g"], (int, float)):
-            return v["g"], "g"
-        if "nrv" in v and isinstance(v["nrv"], (int, float)):
-            return v["nrv"], "nrv"
-        return None, None
-    if isinstance(v, (int, float)):
-        return v, "nrv"
-    return None, None
+    """从归一化结构取某指标的值，返回 (value, kind)（委托共享规则模块）."""
+    return get_nutrition_value(nrv_dict, key)
 
 
 def _tier_deduct_nrv(val) -> int:
     """按 NRV% 分档扣分：<5 不扣、5-20 扣 8、>20 扣 25."""
-    if val > 20:
+    if val > SODIUM_HIGH_NRV:
         return 25
     if val >= 5:
         return 8
@@ -99,7 +91,7 @@ def _tier_deduct_fat_g(g) -> int:
 
 def _tier_deduct_sugar_g(g) -> int:
     """糖 g/100g 分档（国标低糖阈值）：<5 不扣、5-12 扣 8、>12 扣 25."""
-    if g > 12:
+    if g > SUGAR_HIGH_G:
         return 25
     if g >= 5:
         return 8
@@ -114,7 +106,7 @@ def compute_score_from_nutrition(nutrition_nrv, health_groups=None):
                "反式脂肪": {"g": 0.2}, "饱和脂肪": {"g": 5}}
     - 旧结构（向后兼容）：{"钠": 20, "糖": 35, "脂肪": 10}（平铺 NRV%）
 
-    规则（分级扣分）：
+    规则（分级扣分，阈值常量来自 services/health_rules.py）：
     - 钠/脂肪：NRV%<5 不扣、5-20 扣 8、>20 扣 25；无 NRV 时用 g/100g 换算等价 NRV
     - 糖：g/100g<5 不扣、5-12 扣 8、>12 扣 25
     - 反式脂肪：>0.3g/100g 扣 25（≤0.3 符合"0"声称不扣）
@@ -150,22 +142,17 @@ def compute_score_from_nutrition(nutrition_nrv, health_groups=None):
     # 反式脂肪：g/100g 0.3 阈值；旧数据按 >0 扣
     trans_v, trans_k = _get_nutrition_value(nutrition_nrv, "反式脂肪")
     if trans_k == "g":
-        if trans_v > 0.3:
+        if trans_v > TRANS_FAT_HIGH_G:
             score -= 25
     elif trans_k == "nrv" and trans_v > 0:
         score -= 25
 
-    # 特殊人群敏感性
-    sens = {
-        "糖尿病": "糖",
-        "高血压": "钠",
-        "脑梗/心血管": ("饱和脂肪", "脂肪", "反式脂肪"),
-    }
-    for group, keys in sens.items():
-        if group not in health_set:
+    # 特殊人群敏感性（共享 services/health_rules.NUTRITION_SENSITIVITY）
+    for group in health_set:
+        keys = sensitivity_keys_for_group(group)
+        if not keys:
             continue
-        klist = keys if isinstance(keys, tuple) else (keys,)
-        for k in klist:
+        for k in keys:
             v, _ = _get_nutrition_value(nutrition_nrv, k)
             if isinstance(v, (int, float)) and v > 0:
                 score -= 4
