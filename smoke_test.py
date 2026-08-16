@@ -28,24 +28,24 @@ def main():
         page.wait_for_timeout(1500)
         page.screenshot(path=str(ARTIFACTS_DIR / "smoke_home.png"), full_page=True)
 
-        # 检查首页"拍照识别"按钮可见且尺寸合理
-        scan_btn = page.get_by_role("button", name="拍照识别").first
+        # 检查首页"拍配料表"主按钮可见且尺寸合理（文案曾为「拍照识别」，已随首页改版更新）
+        scan_btn = page.get_by_role("button", name="拍配料表").first
         box = scan_btn.bounding_box()
         print("scan button box:", box)
-        assert box, "首页应存在拍照识别按钮"
+        assert box, "首页应存在拍配料表主按钮"
         assert (
             box["width"] >= 100 and box["height"] >= 48
-        ), "拍照识别按钮应满足适老化最小尺寸"
+        ), "拍配料表主按钮应满足适老化最小尺寸"
 
         # 检查首页没有异常超大按钮（跳过导航和已知大按钮）
         skip_texts = {
-            "拍照识别",
+            "拍配料表",
             "健康档案",
             "查看全部历史记录",
             "首页",
             "历史",
             "扫描",
-            "健康档案",
+            "拍配料表 · 再扫一个",
         }
         for b in page.locator("button").all():
             txt = b.inner_text().replace("\n", " ")
@@ -85,7 +85,10 @@ def main():
         page.wait_for_timeout(1500)
         page.screenshot(path=str(ARTIFACTS_DIR / "smoke_scan.png"), full_page=True)
 
-        # 辅助函数：直接操作隐藏 input 上传文件并返回可见的错误文本列表
+        # 辅助函数：直接操作隐藏 input 上传文件并返回可见的错误文本列表.
+        # 格式/超限错误现渲染为自定义 scan-fail-card（role=alert，见
+        # components/scan_guide.py），stAlertContentError 仅是历史兼容来源，
+        # 两者都收集，避免断言与 UI 改版再次脱节。
         def _upload_and_errors(file_path: str):
             # 若已有上传文件，先点击重新选择
             reselect = page.get_by_role("button", name="重新选择")
@@ -96,10 +99,15 @@ def main():
             file_input.set_input_files(file_path)
             # 等待 Streamlit 完成上传与重新渲染
             page.wait_for_timeout(2500)
-            return [
+            texts = [
                 el.inner_text()
                 for el in page.locator("[data-testid='stAlertContentError']").all()
             ]
+            texts += [
+                el.inner_text()
+                for el in page.locator(".scan-fail-card").all()
+            ]
+            return texts
 
         # 1) 清晰配料表图片：应成功出现预览，无格式错误
         errors = _upload_and_errors(str(REPO_ROOT / "test_label.jpg"))
@@ -119,9 +127,12 @@ def main():
         page.screenshot(path=str(ARTIFACTS_DIR / "smoke_scan_blur.png"), full_page=True)
 
         # 3) 非图片文件（伪 jpg 内容）：应在上传后即时提示格式错误
+        # 文案现为「文件好像不是有效图片 · 请重新选择 jpg 或 png 图片」
         errors = _upload_and_errors(str(REPO_ROOT / "invalid.jpg"))
+        lowered = [e.lower() for e in errors]
         assert any(
-            "格式" in e or "JPG" in e or "PNG" in e for e in errors
+            "格式" in e or "有效图片" in e or "jpg" in e or "png" in e
+            for e in lowered
         ), f"非图片文件应提示格式错误: {errors}"
         page.screenshot(
             path=str(ARTIFACTS_DIR / "smoke_scan_non_image.png"), full_page=True
