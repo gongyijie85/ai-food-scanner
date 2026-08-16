@@ -14,46 +14,21 @@ from components import (
     voice_control_panel,
 )
 from components.user_guide import render_user_guide
-from services.health_warning_engine import HealthWarningEngine
-from utils.data import (
-    get_additive_matcher,
-    load_health_data,
-)
 from utils.helpers import detect_device_type, switch_page
-from utils.result_presentation import (
-    apply_result_corrections,
-    build_result_presentation,
-)
+from utils.result_presentation import apply_result_corrections
 from utils.security import _safe
 
 
-def _build_health_profile():
-    """从会话状态组装 HealthWarningEngine 需要的健康档案."""
+def _analyze_result(result):
+    """结果分析唯一入口：返回 (warnings, presentation).
+
+    引擎接线（matcher + conflicts + allergens + HealthWarningEngine）在
+    utils/result_analysis.py 内部完成；live 页与历史回放共用，口径一致。
+    """
     from utils.app_state import get_health_profile
+    from utils.result_analysis import analyze_result
 
-    hp = get_health_profile()
-    profile = {
-        "groups": hp.get("diseases", []),
-        "drugs": hp.get("drugs", []),
-        "allergens": hp.get("allergens", []),
-    }
-    # 过滤空值，减少引擎无效计算
-    return {k: v for k, v in profile.items() if v}
-
-
-def _analyze_warnings(result):
-    """根据识别结果和当前用户档案生成健康警告列表."""
-    profile = _build_health_profile()
-    if not profile:
-        return []
-    matcher = get_additive_matcher()
-    health_data = load_health_data()
-    engine = HealthWarningEngine(
-        matcher,
-        conflicts=health_data.get("conflicts", []),
-        allergens=health_data.get("allergens", []),
-    )
-    return engine.analyze(result, profile)
+    return analyze_result(result, get_health_profile())
 
 
 def _render_inline_additive_corrections(result: dict) -> None:
@@ -86,9 +61,12 @@ def _render_inline_additive_corrections(result: dict) -> None:
             if not pick:
                 st.warning("请先勾选要排除的配料")
             else:
-                from utils.app_state import set_last_result
+                from utils.api import rescore_result
+                from utils.app_state import get_health_groups, set_last_result
 
                 updated = apply_result_corrections(result, remove_additive_names=pick)
+                # 重打分：score/level 不变量随校正后的添加剂恢复一致
+                rescore_result(updated, get_health_groups())
                 set_last_result(updated)
                 st.success("已更新结论")
                 st.rerun()
@@ -192,9 +170,8 @@ def render_food_page(result):
     advice = result.get("advice", "")
     additives = result.get("additives", [])
 
-    # 2) 个性化警告（先算，供呈现契约写入语音）
-    warnings = _analyze_warnings(result)
-    pres = build_result_presentation(result, warnings=warnings)
+    # 2) 结果分析（警告 + 呈现契约，供语音与屏幕同源）
+    warnings, pres = _analyze_result(result)
 
     render_top_nav("识别结果", back_target="home")
     # 结果页指引默认收起，避免挤占首屏
@@ -441,8 +418,7 @@ def _render_supplement_layout(
 def render_supplement_page(result):
     """保健食品结果页：根据设备类型自适应渲染."""
     is_desktop = detect_device_type() == "desktop"
-    pres = build_result_presentation(result)
-    warnings = _analyze_warnings(result)
+    warnings, pres = _analyze_result(result)
 
     render_top_nav("识别结果", back_target="home")
 

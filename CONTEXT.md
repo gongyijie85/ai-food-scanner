@@ -23,6 +23,7 @@
 | 历史记录 | History | 本地保存的过往识别结果 |
 | 识别管道 | Recognition Pipeline | 从配料表/营养成分表图片到识别结果（Scan Result）的完整处理链路：图片压缩编码、提示词构建、模型调用与降级、输出归一化、添加剂匹配与评分融合；对外只暴露一个入口 |
 | 会话状态 | Session State | 当前浏览器会话的领域状态（当前页、法律同意、引导进度、健康档案、最近识别结果、模型选择等），经 utils/app_state.py 类型化读写；不含 Streamlit widget 键 |
+| 结果分析 | Result Analysis | 从识别结果 + 健康档案生成健康警告与呈现契约的统一入口（utils/result_analysis.py）；live 结果页与历史详情回放共用，保证口径一致 |
 
 ## 架构定位
 

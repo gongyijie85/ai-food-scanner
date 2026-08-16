@@ -8,6 +8,7 @@ from components import (
     _render_score_hero,
     render_empty_state,
     render_nutrition_bars,
+    render_personal_warnings,
     render_top_nav,
     voice_control_panel,
 )
@@ -20,7 +21,6 @@ from utils.display import (
 )
 from utils.helpers import switch_page
 from utils.history import load_history, load_history_full
-from utils.result_presentation import build_result_presentation
 from utils.security import _safe
 
 
@@ -170,9 +170,11 @@ def render_detail_page():
     }
     if record:
         detail_payload = {**record, **detail_payload}
-    pres = build_result_presentation(detail_payload)
+    # 结果分析：与 live 结果页同一入口（引擎接线 + 警告 + 呈现契约），口径一致
+    from utils.app_state import get_health_profile, get_prev_page
+    from utils.result_analysis import analyze_result
 
-    from utils.app_state import get_prev_page
+    warnings, pres = analyze_result(detail_payload, get_health_profile())
 
     render_top_nav("产品详情", back_target=get_prev_page())
 
@@ -197,6 +199,10 @@ def render_detail_page():
     )
     if display_name != (product_name or "").strip() and product_name:
         st.caption(f"全称：{_safe(product_name)}")
+
+    # 个人警告区：与 live 结果页同源（Q3 修复回放分叉）
+    if warnings:
+        render_personal_warnings(warnings)
 
     voice_control_panel(
         pres.voice_script,

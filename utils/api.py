@@ -920,29 +920,46 @@ def parse_result(raw, health_groups=None):
 
     # 仅对普通食品做客户端本地 GB 2760 / 风险表匹配和分类
     if result.get("type") == "food":
-        additives = result.get("additives", [])
-        if isinstance(additives, list):
-            result["additives"] = enrich_additive_levels(additives)
-            result["score"] = compute_score_from_additives(
-                result["additives"], health_groups or []
-            )
-        # 营养评分融合：有 nutrition_nrv 时，取添加剂分与营养分较低者
-        nrv = result.get("nutrition_nrv")
-        if isinstance(nrv, dict) and nrv:
-            from utils.score import compute_score_from_nutrition
+        result = rescore_result(result, health_groups)
+    return result
 
-            nutrition_score = compute_score_from_nutrition(nrv, health_groups or [])
-            result["nutrition_score"] = nutrition_score
-            food_score = result.get("score")
-            if isinstance(food_score, (int, float)):
-                result["score"] = int(min(food_score, nutrition_score))
-        # advice 兜底：若为空或包含禁用词，用本地模板替换
-        advice = str(result.get("advice", "")).strip()
-        if not advice or any(
-            w in advice for w in ["治疗", "疗效", "降三高", "防癌", "治愈"]
-        ):
-            advice = _generate_advice(health_groups)
-        result["advice"] = advice
+
+def rescore_result(result, health_groups=None):
+    """对已解析的普通食品结果重算等级、分数与建议（共享打分入口）.
+
+    与 parse_result 的评分逻辑同一来源；校正路径（排除识别错的添加剂后）
+    与解析路径都调本函数，保证 score/level 不变量一致。
+
+    仅对 type=food 生效；supplement 直接原样返回。
+    """
+    if not isinstance(result, dict):
+        return result
+    if result.get("type") != "food":
+        return result
+
+    additives = result.get("additives", [])
+    if isinstance(additives, list):
+        result["additives"] = enrich_additive_levels(additives)
+        result["score"] = compute_score_from_additives(
+            result["additives"], health_groups or []
+        )
+    # 营养评分融合：有 nutrition_nrv 时，取添加剂分与营养分较低者
+    nrv = result.get("nutrition_nrv")
+    if isinstance(nrv, dict) and nrv:
+        from utils.score import compute_score_from_nutrition
+
+        nutrition_score = compute_score_from_nutrition(nrv, health_groups or [])
+        result["nutrition_score"] = nutrition_score
+        food_score = result.get("score")
+        if isinstance(food_score, (int, float)):
+            result["score"] = int(min(food_score, nutrition_score))
+    # advice 兜底：若为空或包含禁用词，用本地模板替换
+    advice = str(result.get("advice", "")).strip()
+    if not advice or any(
+        w in advice for w in ["治疗", "疗效", "降三高", "防癌", "治愈"]
+    ):
+        advice = _generate_advice(health_groups)
+    result["advice"] = advice
     return result
 
 
