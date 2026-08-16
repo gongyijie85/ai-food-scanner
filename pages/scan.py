@@ -14,8 +14,9 @@ from utils.security import _safe
 
 def _scan_common_setup():
     """扫描页通用前置：读取档案、API key、上传组件 key."""
-    profile = st.session_state.get("health_profile", {})
-    groups = profile.get("diseases", [])
+    from utils.app_state import get_health_groups
+
+    groups = get_health_groups()
     api_key = get_api_key()
 
     if "scan_upload_key" not in st.session_state:
@@ -59,7 +60,9 @@ def _scan_validate_and_recognize(uploaded, api_key, groups, nutrition_uploaded=N
         "score": "③ 正在计算评分...",
         "done": "识别完成",
     }
-    selected_model = st.session_state.get("selected_model", "mimo")
+    from utils.app_state import get_selected_model
+
+    selected_model = get_selected_model()
     with st.status("正在识别配料表...", expanded=True) as status:
 
         def _on_stage(stage: str):
@@ -78,15 +81,21 @@ def _scan_validate_and_recognize(uploaded, api_key, groups, nutrition_uploaded=N
             prefer_primary="agnes" if selected_model == "agnes" else "",
         )
 
+        from utils.app_state import (
+            clear_scan_fail_kind,
+            set_last_result,
+            set_scan_fail_kind,
+        )
+
         if outcome.result:
-            st.session_state["last_result"] = outcome.result
+            set_last_result(outcome.result)
             add_history(outcome.result, default_engine=MODEL_NAME)
             st.session_state["scan_upload_key"] += 1
-            st.session_state.pop("scan_fail_kind", None)
+            clear_scan_fail_kind()
             switch_page("result")
         else:
             status.update(label="识别失败", state="error")
-            st.session_state["scan_fail_kind"] = outcome.error_kind or "network"
+            set_scan_fail_kind(outcome.error_kind or "network")
             st.rerun()
 
 
@@ -114,8 +123,13 @@ def _render_recent_scans():
                 key=f"scan_recent_{idx}",
                 width="stretch",
             ):
-                st.session_state["selected_history_index"] = idx
-                st.session_state["detail_fallback_record"] = item
+                from utils.app_state import (
+                    set_detail_fallback_record,
+                    set_selected_history_index,
+                )
+
+                set_selected_history_index(idx)
+                set_detail_fallback_record(item)
                 switch_page("detail")
     st.markdown("</div>", unsafe_allow_html=True)
 
@@ -128,7 +142,9 @@ def render_scan_page():
     groups, api_key, uploader_key, nutrition_key = _scan_common_setup()
 
     # 失败恢复：按 auth/network/json 等分类展示（密钥问题勿说成拍糊）
-    fail_kind = st.session_state.get("scan_fail_kind")
+    from utils.app_state import get_scan_fail_kind
+
+    fail_kind = get_scan_fail_kind()
     _fail_ok = (
         "json",
         "network",
@@ -149,7 +165,9 @@ def render_scan_page():
         else:
             dismiss = "知道了，我重新拍"
         if st.button(dismiss, key="scan_fail_dismiss", width="stretch"):
-            st.session_state.pop("scan_fail_kind", None)
+            from utils.app_state import clear_scan_fail_kind
+
+            clear_scan_fail_kind()
             st.rerun()
     else:
         render_scan_guide_block(show_compare=True)
@@ -218,14 +236,18 @@ def render_scan_page():
         col1, col2 = st.columns(2)
         with col1:
             if st.button("重新选择", key="scan_retake", width="stretch"):
+                from utils.app_state import clear_scan_fail_kind
+
                 st.session_state["scan_upload_key"] += 1
-                st.session_state.pop("scan_fail_kind", None)
+                clear_scan_fail_kind()
                 st.rerun()
         with col2:
             if st.button(
                 "开始识别", type="primary", key="scan_confirm", width="stretch"
             ):
-                st.session_state.pop("scan_fail_kind", None)
+                from utils.app_state import clear_scan_fail_kind
+
+                clear_scan_fail_kind()
                 _scan_validate_and_recognize(
                     uploaded_file, api_key, groups, nutrition_uploaded=nutrition_file
                 )

@@ -11,7 +11,6 @@ history_full_<session_id>.json 文件，避免 Streamlit Cloud 等多用户共�
 
 import json
 import os
-import uuid
 from datetime import datetime
 
 import streamlit as st
@@ -28,9 +27,9 @@ _CHANNELS = ("summary", "full")
 
 def _get_session_id() -> str:
     """获取当前浏览器会话的稳定标识，用于隔离每个会话的历史记录文件."""
-    if "history_session_id" not in st.session_state:
-        st.session_state["history_session_id"] = uuid.uuid4().hex[:12]
-    return st.session_state["history_session_id"]
+    from utils.app_state import get_history_session_id
+
+    return get_history_session_id()
 
 
 def _channel_path(name: str, session_id: str) -> str:
@@ -62,7 +61,11 @@ class HistoryStore:
         self._fixed_session_id = session_id
 
     def _sid(self) -> str:
-        return self._fixed_session_id if self._fixed_session_id is not None else _get_session_id()
+        return (
+            self._fixed_session_id
+            if self._fixed_session_id is not None
+            else _get_session_id()
+        )
 
     def load_summary(self):
         """读取本会话的摘要历史记录，返回 list[dict]."""
@@ -206,8 +209,13 @@ def show_history(switch_page_func, safe_func, max_items: int = 3):
             unsafe_allow_html=True,
         )
         if st.button(label, key=f"sb_history_{idx}", help="查看详情"):
-            st.session_state["selected_history_index"] = idx
-            st.session_state["detail_fallback_record"] = item
+            from utils.app_state import (
+                set_detail_fallback_record,
+                set_selected_history_index,
+            )
+
+            set_selected_history_index(idx)
+            set_detail_fallback_record(item)
             switch_page_func("detail")
     if len(history) > max_items:
         if st.button(

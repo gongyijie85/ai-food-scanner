@@ -8,15 +8,17 @@ from utils.helpers import switch_page
 
 def render_onboarding():
     """首次访问的 4 步引导：欢迎 → 选人群 → 使用说明 → 开始."""
-    if "onboarding_step" not in st.session_state:
-        st.session_state["onboarding_step"] = 1
-    if "onboarded" not in st.session_state:
-        st.session_state["onboarded"] = False
-    # 默认档案：脑梗/心血管 + 高血压（减少首次配置成本）
-    if "onboarding_groups" not in st.session_state:
-        st.session_state["onboarding_groups"] = ["脑梗/心血管", "高血压"]
+    from utils.app_state import (
+        get_onboarding_groups,
+        get_onboarding_step,
+        set_onboarding_groups,
+        set_onboarding_step,
+    )
 
-    step = st.session_state["onboarding_step"]
+    step = get_onboarding_step()
+    # 默认档案：脑梗/心血管 + 高血压（减少首次配置成本）
+    if not get_onboarding_groups():
+        set_onboarding_groups(["脑梗/心血管", "高血压"])
 
     # 跳过按钮
     if st.button(
@@ -84,7 +86,7 @@ def render_onboarding():
             unsafe_allow_html=True,
         )
 
-        selected = set(st.session_state.get("onboarding_groups", []))
+        selected = set(get_onboarding_groups())
         cols = st.columns(2)
         for i, (key, name, emoji) in enumerate(CONDITION_ITEMS):
             with cols[i % 2]:
@@ -109,7 +111,7 @@ def render_onboarding():
                         selected.discard(disease_name)
                     else:
                         selected.add(disease_name)
-                    st.session_state["onboarding_groups"] = list(selected)
+                    set_onboarding_groups(list(selected))
                     st.rerun()
 
         if selected:
@@ -160,7 +162,7 @@ def render_onboarding():
     with col_back:
         if step > 1:
             if st.button("⬅️ 上一步", use_container_width=True, key=f"ob_back_{step}"):
-                st.session_state["onboarding_step"] = step - 1
+                set_onboarding_step(step - 1)
                 st.rerun()
     with col_next:
         if step < 4:
@@ -170,7 +172,7 @@ def render_onboarding():
                 use_container_width=True,
                 key=f"ob_next_{step}",
             ):
-                st.session_state["onboarding_step"] = step + 1
+                set_onboarding_step(step + 1)
                 st.rerun()
         else:
             if st.button(
@@ -181,18 +183,22 @@ def render_onboarding():
 
 def _finish_onboarding():
     """完成引导，保存默认档案并跳转首页."""
-    if "health_profile" not in st.session_state:
-        st.session_state["health_profile"] = {}
-    # 引导时用的是疾病卡片网格选择的选项，存到 diseases 列表
-    st.session_state["health_profile"]["diseases"] = st.session_state.get(
-        "onboarding_groups", ["脑梗/心血管", "高血压"]
+    from utils.app_state import (
+        get_health_profile,
+        get_onboarding_groups,
+        set_health_profile,
+        set_onboarded,
+        set_onboarding_step,
     )
-    st.session_state["health_profile"].setdefault("name", "")
-    st.session_state["health_profile"].setdefault("age", 60)
-    st.session_state["health_profile"].setdefault("allergens", [])
-    st.session_state["health_profile"].setdefault("drugs", [])
-    # 同步初始化 user_profile
-    st.session_state.setdefault("user_profile", {"drugs": [], "allergens": []})
-    st.session_state["onboarded"] = True
-    st.session_state["onboarding_step"] = 1
+
+    profile = get_health_profile()
+    # 引导时用的是疾病卡片网格选择的选项，存到 diseases 列表
+    profile["diseases"] = get_onboarding_groups()
+    profile.setdefault("name", "")
+    profile.setdefault("age", 60)
+    profile.setdefault("allergens", [])
+    profile.setdefault("drugs", [])
+    set_health_profile(profile)
+    set_onboarded(True)
+    set_onboarding_step(1)
     switch_page("home")

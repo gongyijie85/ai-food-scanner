@@ -21,20 +21,18 @@ ALLERGEN_ICONS = {
 
 def render_health_profile():
     """健康档案：基本信息 + 个性化风险 + 当前用药."""
-    if "health_profile" not in st.session_state:
-        st.session_state["health_profile"] = {
+    from utils.app_state import get_health_profile, set_health_profile
+
+    profile = get_health_profile()
+    if not profile:
+        profile = {
             "name": "",
             "age": 60,
             "diseases": [],
             "allergens": [],
             "drugs": [],
         }
-    if "user_profile" not in st.session_state:
-        st.session_state["user_profile"] = {
-            "drugs": [],
-            "allergens": [],
-        }
-    profile = st.session_state["health_profile"]
+        set_health_profile(profile)
     health_data = load_health_data()
     allergens = health_data.get("allergens", [])
     drug_categories = health_data.get("drugs", [])
@@ -171,7 +169,9 @@ def render_health_profile():
         ]
 
         # 控件创建前执行清空，避免实例化 hp_drugs 后再次赋值
-        if st.session_state.pop("_hp_clear_trigger", False):
+        from utils.app_state import pop_hp_clear_trigger
+
+        if pop_hp_clear_trigger():
             st.session_state["hp_drugs"] = []
             profile["drugs"] = []
             default_labels = []
@@ -189,7 +189,9 @@ def render_health_profile():
         # 有选择时才显示清空按钮
         if selected_drug_labels:
             if st.button("清空用药", key="hp_clear_drugs", use_container_width=True):
-                st.session_state["_hp_clear_trigger"] = True
+                from utils.app_state import set_hp_clear_trigger
+
+                set_hp_clear_trigger()
                 st.rerun()
 
     # 补充说明默认折叠
@@ -210,11 +212,9 @@ def render_health_profile():
     if st.button(
         "💾 保存档案", type="primary", key="hp_save_btn", use_container_width=True
     ):
-        st.session_state["user_profile"] = {
-            "drugs": profile.get("drugs", []),
-            "allergens": profile.get("allergens", []),
-        }
-        st.session_state["health_profile"] = profile
+        from utils.app_state import set_health_profile
+
+        set_health_profile(profile)
         st.success("✅ 档案已保存")
 
 

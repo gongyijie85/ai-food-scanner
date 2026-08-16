@@ -28,14 +28,14 @@ from utils.security import _safe
 
 
 def _build_health_profile():
-    """从 session_state 组装 HealthWarningEngine 需要的健康档案."""
-    health_profile = st.session_state.get("health_profile", {})
-    user_profile = st.session_state.get("user_profile", {})
+    """从会话状态组装 HealthWarningEngine 需要的健康档案."""
+    from utils.app_state import get_health_profile
+
+    hp = get_health_profile()
     profile = {
-        "groups": health_profile.get("diseases", []),
-        "drugs": user_profile.get("drugs") or health_profile.get("drugs", []),
-        "allergens": user_profile.get("allergens")
-        or health_profile.get("allergens", []),
+        "groups": hp.get("diseases", []),
+        "drugs": hp.get("drugs", []),
+        "allergens": hp.get("allergens", []),
     }
     # 过滤空值，减少引擎无效计算
     return {k: v for k, v in profile.items() if v}
@@ -80,13 +80,16 @@ def _render_inline_additive_corrections(result: dict) -> None:
             key="result_correct_remove_names",
             label_visibility="collapsed",
         )
-        if st.button("应用排除并更新结论", key="result_correct_apply", type="secondary"):
+        if st.button(
+            "应用排除并更新结论", key="result_correct_apply", type="secondary"
+        ):
             if not pick:
                 st.warning("请先勾选要排除的配料")
             else:
+                from utils.app_state import set_last_result
+
                 updated = apply_result_corrections(result, remove_additive_names=pick)
-                st.session_state["last_result"] = updated
-                st.session_state["result_data"] = updated
+                set_last_result(updated)
                 st.success("已更新结论")
                 st.rerun()
 
@@ -209,10 +212,7 @@ def render_food_page(result):
         action_line=pres.action_line,
         show_score=False,
     )
-    if (
-        pres.product_display_name != (product_name or "").strip()
-        and product_name
-    ):
+    if pres.product_display_name != (product_name or "").strip() and product_name:
         st.caption(f"全称：{_safe(product_name)}")
 
     if warnings:
@@ -396,7 +396,9 @@ def _render_supplement_buttons(is_desktop: bool) -> None:
             _buttons()
 
 
-def _render_supplement_layout(result, warnings, speak_content: str, is_desktop: bool) -> None:
+def _render_supplement_layout(
+    result, warnings, speak_content: str, is_desktop: bool
+) -> None:
     """保健食品信息卡片与操作区：桌面双栏、移动单栏，共用同一组渲染逻辑."""
     summary = result.get("summary", "")
     approval_no = result.get("approval_no", "未显示")
@@ -469,7 +471,9 @@ def render_supplement_page(result):
 
 def render_result_page():
     """结果页：分发食品/保健食品."""
-    result = st.session_state.get("last_result")
+    from utils.app_state import get_last_result
+
+    result = get_last_result()
     if not result:
         render_empty_state(
             "暂无识别结果",
@@ -481,8 +485,9 @@ def render_result_page():
                 "查看示例结果", use_container_width=True, key="result_empty_sample"
             ):
                 from utils.sample_result import build_sample_food_result
+                from utils.app_state import set_last_result
 
-                st.session_state["last_result"] = build_sample_food_result()
+                set_last_result(build_sample_food_result())
                 st.rerun()
         with col_b:
             if st.button("去扫描", use_container_width=True, key="result_empty_scan"):

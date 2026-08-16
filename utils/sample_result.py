@@ -71,8 +71,7 @@ def build_sample_food_result() -> Dict[str, Any]:
         "scan_date": "2026-08-01",
         "timestamp": "2026-08-01T10:00:00",
         "advice": (
-            "留意甜味剂与色素相关关注项；"
-            "有相关健康管理需求时先咨询医生或营养师。"
+            "留意甜味剂与色素相关关注项；" "有相关健康管理需求时先咨询医生或营养师。"
         ),
         "ingredients": [
             "小麦粉",
@@ -173,34 +172,44 @@ def apply_deep_link(
 
     返回实际设置的 page（若有），否则 None。
     """
-    if session_state.get("_url_deep_link_applied"):
+    from utils.app_state import (
+        get_last_result,
+        is_url_deep_link_applied,
+        set_last_result,
+        set_legal_agreed,
+        set_onboarded,
+        set_page,
+        set_url_deep_link_applied,
+    )
+
+    if is_url_deep_link_applied(session_state):
         return None
 
     intent = resolve_deep_link(query_params)
-    session_state["_url_deep_link_applied"] = True
+    set_url_deep_link_applied(session_state)
 
     if intent["skip_gates"]:
-        session_state["legal_agreed"] = True
-        session_state["onboarded"] = True
+        set_legal_agreed(True, session_state)
+        set_onboarded(True, session_state)
 
-    if not session_state.get("last_result"):
+    if not get_last_result(session_state):
         if intent.get("seed_offline") and intent.get("offline_name"):
             offline = load_offline_result(str(intent["offline_name"]))
             if offline:
-                session_state["last_result"] = offline
+                set_last_result(offline, session_state)
         elif intent.get("seed_sample"):
-            session_state["last_result"] = build_sample_food_result()
+            set_last_result(build_sample_food_result(), session_state)
 
     if intent["page"]:
         # 结果页无数据且未 seed：仍跳转，由空态引导扫描 / 示例按钮
-        if intent["page"] == "result" and not session_state.get("last_result"):
+        if intent["page"] == "result" and not get_last_result(session_state):
             if intent.get("seed_offline") and intent.get("offline_name"):
                 offline = load_offline_result(str(intent["offline_name"]))
                 if offline:
-                    session_state["last_result"] = offline
+                    set_last_result(offline, session_state)
             elif intent.get("seed_sample"):
-                session_state["last_result"] = build_sample_food_result()
-        session_state["page"] = intent["page"]
+                set_last_result(build_sample_food_result(), session_state)
+        set_page(intent["page"], session_state)
         return intent["page"]
 
     return None

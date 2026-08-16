@@ -1,4 +1,5 @@
-"""AI食品配料表识别工具 - Streamlit Demo 优化版 v0.10.36"""
+"""AI食品配料表识别工具 - Streamlit Demo 优化版 v0.10.36
+
 用途：上传配料表图片，调用 MiMo Vision API，展示识别结果
 特性：适老化样式 + 语音播报 + 历史记录 + 健康档案 + 三端适配 + 评委快速模式
 运行环境：Python 3.10+
@@ -101,7 +102,9 @@ def _dispatch_page(page: str):
     elif page == "legal_pp":
         render_legal_pp()
     else:
-        st.session_state["page"] = "home"
+        from utils.app_state import set_page
+
+        set_page("home")
         st.rerun()
 
 
@@ -110,9 +113,11 @@ def _dispatch_page(page: str):
 
 def _seed_demo_history_if_needed():
     """评委模式下若历史为空，写入 3 条差异明显的样例记录."""
-    if st.session_state.get("demo_history_seeded"):
+    from utils.app_state import is_demo_history_seeded, set_demo_history_seeded
+
+    if is_demo_history_seeded():
         return
-    st.session_state["demo_history_seeded"] = True
+    set_demo_history_seeded()
     from utils.history import (
         load_history,
         load_history_full,
@@ -191,24 +196,34 @@ def _apply_demo_mode():
 
     普通用户访问仍走完整流程；评委模式仅通过 session_state 跳过，不删除任何页面。
     """
-    if st.session_state.get("demo_mode"):
+    from utils.app_state import (
+        get_health_profile,
+        is_demo_mode,
+        set_demo_mode,
+        set_health_profile,
+        set_legal_agreed,
+        set_onboarded,
+        set_page,
+        set_selected_model,
+    )
+
+    if is_demo_mode():
         return
     if st.query_params.get("demo") != "1":
         return
-    st.session_state["demo_mode"] = True
-    st.session_state["legal_agreed"] = True
-    st.session_state["onboarded"] = True
-    st.session_state["page"] = "home"
-    if "health_profile" not in st.session_state:
-        st.session_state["health_profile"] = {}
-    profile = st.session_state["health_profile"]
+    set_demo_mode()
+    set_legal_agreed()
+    set_onboarded()
+    set_page("home")
+    profile = get_health_profile()
     profile.setdefault("name", "")
     profile.setdefault("age", 60)
     profile.setdefault("diseases", ["脑梗/心血管", "高血压"])
     profile.setdefault("allergens", [])
     profile.setdefault("drugs", [])
+    set_health_profile(profile)
     # 保持与引导页一致的默认模型
-    st.session_state["selected_model"] = "mimo"
+    set_selected_model("mimo")
     # 评委模式注入样例历史，便于三步内体验完整流程
     _seed_demo_history_if_needed()
 
@@ -239,8 +254,10 @@ def main():
     _render_tts_namespace()
 
     # 检测设备类型并注入 CSS class，供 .device-mobile / .device-desktop 样式规则使用
+    from utils.app_state import set_device_type
+
     device_type = detect_device_type()
-    st.session_state["device_type"] = device_type
+    set_device_type(device_type)
     st.html(
         f"""
         <script>
@@ -257,8 +274,9 @@ def main():
     )
 
     # 默认模型选择
-    if "selected_model" not in st.session_state:
-        st.session_state["selected_model"] = "mimo"
+    from utils.app_state import set_selected_model
+
+    set_selected_model("mimo")
 
     # 评委快速模式：URL ?demo=1 自动完成法律同意与引导
     _apply_demo_mode()
@@ -267,22 +285,18 @@ def main():
     apply_deep_link(st.session_state, st.query_params)
 
     # 首次访问：先法律同意，再触发 4 步引导
-    if "legal_agreed" not in st.session_state:
-        st.session_state["legal_agreed"] = False
-    if not st.session_state["legal_agreed"]:
+    from utils.app_state import get_page, is_legal_agreed, is_onboarded
+
+    if not is_legal_agreed():
         render_legal_consent()
         return
 
-    if "onboarded" not in st.session_state:
-        st.session_state["onboarded"] = False
-    if not st.session_state["onboarded"]:
+    if not is_onboarded():
         render_onboarding()
         return
 
     # 默认首页
-    if "page" not in st.session_state:
-        st.session_state["page"] = "home"
-    page = st.session_state["page"]
+    page = get_page()
 
     # 根据设备类型渲染导航：移动端底部标签栏 / 桌面端侧边栏
     render_navigation(switch_page, _safe, show_history)

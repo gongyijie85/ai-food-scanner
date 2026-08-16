@@ -30,7 +30,9 @@ def render_top_nav(
                     key=f"tn_back_{title}",
                     help="返回",
                 ):
-                    target = st.session_state.get("prev_page", back_target)
+                    from utils.app_state import get_prev_page
+
+                    target = get_prev_page() or back_target
                     switch_page(target)
         with cols[1]:
             title_style = (

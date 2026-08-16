@@ -10,7 +10,9 @@ def render_mobile_bottom_nav(switch_page_func):
 
     共 4 个 tab：首页 / 扫描 / 历史 / 我的，根据当前 page 高亮激活项。
     """
-    current_page = st.session_state.get("page", "home")
+    from utils.app_state import get_page
+
+    current_page = get_page()
 
     tabs = [
         ("home", "首页"),
@@ -77,7 +79,9 @@ def render_desktop_sidebar(switch_page_func, safe_func, show_history_func):
         st.divider()
 
         # 评委快速模式下隐藏模型切换，仅保留 MiMo 主模型与失败降级
-        if not st.session_state.get("demo_mode"):
+        from utils.app_state import get_selected_model, is_demo_mode, set_selected_model
+
+        if not is_demo_mode():
             with st.expander("高级设置"):
                 model_choice = st.radio(
                     "选择识别模型",
@@ -87,13 +91,9 @@ def render_desktop_sidebar(switch_page_func, safe_func, show_history_func):
                         "agnes": "Agnes（更快）：速度优先",
                     }[x],
                     key="selected_model_radio",
-                    index=(
-                        0
-                        if st.session_state.get("selected_model", "mimo") == "mimo"
-                        else 1
-                    ),
+                    index=0 if get_selected_model() == "mimo" else 1,
                 )
-                st.session_state["selected_model"] = model_choice
+                set_selected_model(model_choice)
         with st.expander("📄 法律声明"):
             st.caption("AI识别仅供参考，不构成医疗建议")
             if st.button("查看用户协议", use_container_width=True, key="sidebar_ua"):

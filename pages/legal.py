@@ -42,7 +42,9 @@ def render_legal_consent():
         key="legal_start_btn",
     ):
         if agree_terms and agree_sensitive:
-            st.session_state["legal_agreed"] = True
+            from utils.app_state import set_legal_agreed
+
+            set_legal_agreed()
             st.rerun()
         else:
             st.warning("请先勾选同意用户协议及隐私政策")

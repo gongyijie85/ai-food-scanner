@@ -124,8 +124,13 @@ def render_home_page():
                 key=f"home_hist_{idx}",
                 width="stretch",
             ):
-                st.session_state["selected_history_index"] = idx
-                st.session_state["detail_fallback_record"] = item
+                from utils.app_state import (
+                    set_detail_fallback_record,
+                    set_selected_history_index,
+                )
+
+                set_selected_history_index(idx)
+                set_detail_fallback_record(item)
                 switch_page("detail")
 
         if len(history) > 3:

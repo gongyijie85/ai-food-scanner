@@ -90,6 +90,7 @@ def render_history_page():
         elif current_filter == "要注意":
             st.success("当前没有「有关注项」的记录")
             if st.button("查看全部记录", key="hist_show_all", width="stretch"):
+                # history_filter_band_v3 是 widget 键，须内联设置
                 st.session_state["history_filter_band_v3"] = "全部"
                 st.rerun()
         elif current_filter == "较省心":
@@ -128,15 +129,22 @@ def render_history_page():
             key=f"hist_btn_{idx}",
             width="stretch",
         ):
-            st.session_state["selected_history_index"] = idx
-            st.session_state["detail_fallback_record"] = item
+            from utils.app_state import (
+                set_detail_fallback_record,
+                set_selected_history_index,
+            )
+
+            set_selected_history_index(idx)
+            set_detail_fallback_record(item)
             switch_page("detail")
 
 
 def render_detail_page():
     """产品详情页：读取 history_full.json 展示完整识别快照."""
-    idx = st.session_state.get("selected_history_index", -1)
-    fallback = st.session_state.get("detail_fallback_record", {})
+    from utils.app_state import get_detail_fallback_record, get_selected_history_index
+
+    idx = get_selected_history_index()
+    fallback = get_detail_fallback_record()
     full_records = load_history_full()
     record = full_records[idx] if 0 <= idx < len(full_records) else None
 
@@ -164,7 +172,9 @@ def render_detail_page():
         detail_payload = {**record, **detail_payload}
     pres = build_result_presentation(detail_payload)
 
-    render_top_nav("产品详情", back_target=st.session_state.get("prev_page", "home"))
+    from utils.app_state import get_prev_page
+
+    render_top_nav("产品详情", back_target=get_prev_page())
 
     ts_raw = fallback.get("timestamp", "") or (
         record.get("timestamp", "") if record else ""
@@ -249,5 +259,7 @@ def render_detail_page():
                     f"{pres.action_line}"
                     f"结果仅供参考，不构成医疗建议。"
                 )
-                st.session_state["last_share_summary"] = summary
+                from utils.app_state import set_last_share_summary
+
+                set_last_share_summary(summary)
                 st.toast("已生成摘要，可复制后发给家人：" + summary[:40] + "…")

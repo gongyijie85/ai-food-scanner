@@ -5,9 +5,11 @@ import streamlit as st
 
 def switch_page(page: str, **kwargs):
     """切换页面，跳转前保存当前页到 prev_page."""
+    from utils.app_state import get_page, set_page, set_prev_page
+
     if "page" in st.session_state:
-        st.session_state["prev_page"] = st.session_state["page"]
-    st.session_state["page"] = page
+        set_prev_page(get_page())
+    set_page(page)
     for k, v in kwargs.items():
         st.session_state[k] = v
     st.rerun()
@@ -29,7 +31,9 @@ def detect_device_type() -> str:
         return query_device
 
     # 2) session_state 缓存
-    cached = st.session_state.get("device_type")
+    from utils.app_state import get_device_type
+
+    cached = get_device_type()
     if cached in ("mobile", "desktop"):
         return cached
 
