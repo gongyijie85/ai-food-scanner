@@ -870,21 +870,20 @@ class TestCallApiWithFallback:
             return None
 
         monkeypatch.setattr("utils.api.call_api", mock_call_api)
+        monkeypatch.setattr("streamlit.error", lambda *a, **kw: None)
         result = call_api_with_fallback("mimo_key", "img", "prompt", agnes_key="")
         assert result is None
 
     def test_mimo_fail_agnes_also_fail_returns_none(self, monkeypatch):
         """MiMo 和 Agnes 都失敗時應返回 None"""
-        from utils.api import call_api_with_fallback, _set_last_api_error
+        from utils.api import ApiError, call_api_with_fallback
 
         def mock_call_api(
             api_key, image_b64, system_prompt, url=None, model=None, **kwargs
         ):
-            _set_last_api_error("network", "down")
-            return None
+            raise ApiError("network", "down")
 
         monkeypatch.setattr("utils.api.call_api", mock_call_api)
-        monkeypatch.setattr("streamlit.toast", lambda *a, **kw: None)
         monkeypatch.setattr("streamlit.error", lambda *a, **kw: None)
         result = call_api_with_fallback(
             "mimo_key", "img", "prompt", agnes_key="agnes_key"
@@ -983,6 +982,147 @@ class TestCallApiAgnesAuthHeader:
 
         assert captured["headers"].get("api-key") == "fake_mimo_key"
         assert "Authorization" not in captured["headers"]
+
+
+class TestRecognize:
+    """识别管道 seam 级测试：注入假传输适配器（monkeypatch utils.api.call_api）.
+
+    覆盖：成功管道、MiMo→Agnes 降级、各错误 kind、on_stage 进度回调。
+    """
+
+    _RAW_JSON = '{"type":"food","product_name":"测试饼干","ingredients":["小麦粉"],"additives":[],"ocr_text":"配料：小麦粉。"}'
+
+    @staticmethod
+    def _fake_image():
+        """生成一张 64x64 的真实 JPEG（内存字节流）."""
+        from io import BytesIO
+
+        from PIL import Image
+
+        buf = BytesIO()
+        Image.new("RGB", (64, 64), (255, 0, 0)).save(buf, format="JPEG")
+        buf.seek(0)
+        return buf
+
+    def test_success_returns_parsed_result(self, monkeypatch):
+        """假传输返回合法 JSON → 返回解析后的 Scan Result，error_kind=None."""
+        from utils.api import recognize
+
+        def fake_call_api(
+            api_key, image_b64, system_prompt, url=None, model=None, **kw
+        ):
+            return self._RAW_JSON
+
+        monkeypatch.setattr("utils.api.call_api", fake_call_api)
+        monkeypatch.setattr("utils.api.get_api_key", lambda: "test_key")
+        outcome = recognize([self._fake_image()])
+        assert outcome.error_kind is None
+        assert outcome.result is not None
+        assert outcome.result["product_name"] == "测试饼干"
+        assert outcome.result["type"] == "food"
+
+    def test_fallback_to_agnes_on_mimo_failure(self, monkeypatch):
+        """MiMo 失败（抛 ApiError network）→ 降级 Agnes 成功."""
+        from utils.api import ApiError, recognize
+
+        calls = []
+
+        def fake_call_api(
+            api_key, image_b64, system_prompt, url=None, model=None, **kw
+        ):
+            calls.append((url, model))
+            if url and "agnes" in url:
+                return self._RAW_JSON
+            raise ApiError("network", "down")
+
+        monkeypatch.setattr("utils.api.call_api", fake_call_api)
+        monkeypatch.setattr("utils.api.get_api_key", lambda: "test_key")
+        monkeypatch.setenv("AGNES_API_KEY", "agnes_key")
+        outcome = recognize([self._fake_image()])
+        assert outcome.error_kind is None
+        assert outcome.result is not None
+        assert any("agnes" in (u or "") for u, _ in calls)
+
+    def test_auth_failure_kind(self, monkeypatch):
+        """传输抛 ApiError(auth) → error_kind='auth'，result=None."""
+        from utils.api import ApiError, recognize
+
+        def fake_call_api(
+            api_key, image_b64, system_prompt, url=None, model=None, **kw
+        ):
+            raise ApiError("auth", "bad key")
+
+        monkeypatch.setattr("utils.api.call_api", fake_call_api)
+        monkeypatch.setattr("utils.api.get_api_key", lambda: "test_key")
+        outcome = recognize([self._fake_image()])
+        assert outcome.result is None
+        assert outcome.error_kind == "auth"
+
+    def test_json_parse_failure_kind(self, monkeypatch):
+        """传输返回非 JSON → error_kind='json'."""
+        from utils.api import recognize
+
+        def fake_call_api(
+            api_key, image_b64, system_prompt, url=None, model=None, **kw
+        ):
+            return "这不是 JSON"
+
+        monkeypatch.setattr("utils.api.call_api", fake_call_api)
+        monkeypatch.setattr("utils.api.get_api_key", lambda: "test_key")
+        outcome = recognize([self._fake_image()])
+        assert outcome.result is None
+        assert outcome.error_kind == "json"
+
+    def test_on_stage_callback_sequence(self, monkeypatch):
+        """on_stage 收到 upload→analyze→score→done 顺序回调."""
+        from utils.api import recognize
+
+        def fake_call_api(
+            api_key, image_b64, system_prompt, url=None, model=None, **kw
+        ):
+            return self._RAW_JSON
+
+        monkeypatch.setattr("utils.api.call_api", fake_call_api)
+        monkeypatch.setattr("utils.api.get_api_key", lambda: "test_key")
+        stages = []
+        outcome = recognize([self._fake_image()], on_stage=stages.append)
+        assert outcome.result is not None
+        assert stages == ["upload", "analyze", "score", "done"]
+
+    def test_two_images_passed_as_list(self, monkeypatch):
+        """配料表 + 营养成分表两张图 → 传输层收到 2 元素列表."""
+        from utils.api import recognize
+
+        captured = {}
+
+        def fake_call_api(
+            api_key, image_b64, system_prompt, url=None, model=None, **kw
+        ):
+            captured["images"] = image_b64
+            return self._RAW_JSON
+
+        monkeypatch.setattr("utils.api.call_api", fake_call_api)
+        monkeypatch.setattr("utils.api.get_api_key", lambda: "test_key")
+        outcome = recognize([self._fake_image(), self._fake_image()])
+        assert outcome.result is not None
+        assert len(captured["images"]) == 2
+
+    def test_missing_api_key_returns_auth(self, monkeypatch):
+        """无 API key → error_kind='auth'，不触碰传输层."""
+        from utils.api import recognize
+
+        called = {"n": 0}
+
+        def fake_call_api(*a, **kw):
+            called["n"] += 1
+            return self._RAW_JSON
+
+        monkeypatch.setattr("utils.api.call_api", fake_call_api)
+        monkeypatch.setattr("utils.api.get_api_key", lambda: "")
+        outcome = recognize([self._fake_image()])
+        assert outcome.result is None
+        assert outcome.error_kind == "auth"
+        assert called["n"] == 0
 
 
 class TestAdditiveRiskRepository:

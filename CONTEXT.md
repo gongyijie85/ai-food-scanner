@@ -21,10 +21,11 @@
 | 配料表区域 | Ingredient List Region | 包装上"配料表"字样及其后续文字所在的局部区域，识别时应优先聚焦于此 |
 | AI 推断 | AI Inference | 模型根据常识、图片背景或常见配方补全，但未在包装配料表原文中出现的配料 |
 | 历史记录 | History | 本地保存的过往识别结果 |
+| 识别管道 | Recognition Pipeline | 从配料表/营养成分表图片到识别结果（Scan Result）的完整处理链路：图片压缩编码、提示词构建、模型调用与降级、输出归一化、添加剂匹配与评分融合；对外只暴露一个入口 |
 
 ## 架构定位
 
-- `utils/api.py`：外部 AI 模型交互与模型输出归一化
+- `utils/api.py`：识别管道（Recognition Pipeline）——外部 AI 模型交互、输出归一化、评分融合，对外单一入口 recognize()；传输函数（call_api / call_api_with_fallback 等）保留为内部 seam，供 research 评测与管道自身测试使用
 - `utils/score.py`：添加剂风险判定、评分计算、健康建议生成
 - `utils/data.py`：本地静态数据加载（GB 2760、过敏原、疾病、药物冲突）
 - `utils/history.py`：本地历史记录读写

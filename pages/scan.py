@@ -1,26 +1,12 @@
 """扫描上传页渲染（摄像头 + 相册双入口）."""
 
-import os
-
 import streamlit as st
 from PIL import Image
 
 from components import render_top_nav
 from components.scan_guide import render_scan_fail_block, render_scan_guide_block
 from components.user_guide import render_user_guide
-from utils.api import (
-    AGNES_API_URL,
-    AGNES_MODEL_NAME,
-    MODEL_NAME,
-    build_system_prompt,
-    call_api,
-    call_api_with_fallback,
-    encode_image_to_base64,
-    get_api_key,
-    get_last_api_error,
-    normalize_model_output,
-    parse_result,
-)
+from utils.api import MODEL_NAME, get_api_key, recognize
 from utils.helpers import switch_page
 from utils.history import add_history, load_history
 from utils.security import _safe
@@ -66,62 +52,41 @@ def _scan_validate_and_recognize(uploaded, api_key, groups, nutrition_uploaded=N
     except Exception:
         st.error("文件格式似乎不是有效图片，请重新上传 jpg/png")
         st.stop()
+    # 识别管道（Recognition Pipeline）：页面只调一个入口，副作用留在本页
+    stage_labels = {
+        "upload": "① 正在上传图片...",
+        "analyze": "② 正在分析配料表...",
+        "score": "③ 正在计算评分...",
+        "done": "识别完成",
+    }
+    selected_model = st.session_state.get("selected_model", "mimo")
     with st.status("正在识别配料表...", expanded=True) as status:
-        status.write("① 正在上传图片...")
-        img_b64 = encode_image_to_base64(uploaded)
-        # 可选第二张：有则一并编码，无则返回空列表（单图兼容）
-        nutrition_b64_list = []
-        if nutrition_uploaded is not None:
-            nutrition_b64_list = [encode_image_to_base64(nutrition_uploaded)]
-        orig_kb = uploaded.size / 1024
-        b64_kb = len(img_b64) * 0.75 / 1024
-        status.update(
-            label=f"上传完成：{orig_kb:.0f}KB → {b64_kb:.0f}KB",
-            state="running",
-        )
-        status.write("② 正在分析配料表...")
-        sys_prompt = build_system_prompt(groups)
-        agnes_key = os.getenv("AGNES_API_KEY", "")
-        selected_model = st.session_state.get("selected_model", "mimo")
-        if selected_model == "agnes" and agnes_key:
-            raw = call_api(
-                agnes_key,
-                [img_b64, *nutrition_b64_list],
-                sys_prompt,
-                url=AGNES_API_URL,
-                model=AGNES_MODEL_NAME,
-            )
-        else:
-            raw = call_api_with_fallback(
-                api_key,
-                [img_b64, *nutrition_b64_list],
-                sys_prompt,
-                agnes_key=agnes_key,
-            )
-        result = None
-        if raw:
-            status.update(label="③ 正在计算评分...", state="running")
-            normalized = normalize_model_output(raw)
-            result = parse_result(normalized, health_groups=groups)
 
-        if result:
-            status.update(label="识别完成", state="complete")
-            st.session_state["last_result"] = result
-            add_history(result, default_engine=MODEL_NAME)
+        def _on_stage(stage: str):
+            label = stage_labels.get(stage)
+            if label:
+                state = "complete" if stage == "done" else "running"
+                status.update(label=label, state=state)
+
+        images = [uploaded]
+        if nutrition_uploaded is not None:
+            images.append(nutrition_uploaded)
+        outcome = recognize(
+            images,
+            groups,
+            on_stage=_on_stage,
+            prefer_primary="agnes" if selected_model == "agnes" else "",
+        )
+
+        if outcome.result:
+            st.session_state["last_result"] = outcome.result
+            add_history(outcome.result, default_engine=MODEL_NAME)
             st.session_state["scan_upload_key"] += 1
             st.session_state.pop("scan_fail_kind", None)
             switch_page("result")
         else:
             status.update(label="识别失败", state="error")
-            # 优先按 API 错误分类（auth/network），勿把密钥问题说成「拍糊了」
-            api_code = (get_last_api_error() or {}).get("code")
-            if api_code in ("auth", "network", "busy", "parse"):
-                kind = api_code
-            elif raw:
-                kind = "json"
-            else:
-                kind = "network"
-            st.session_state["scan_fail_kind"] = kind
+            st.session_state["scan_fail_kind"] = outcome.error_kind or "network"
             st.rerun()
 
 

@@ -1,4 +1,10 @@
-"""API 调用、提示词构建与模型输出归一化工具。"""
+"""识别管道（Recognition Pipeline）：外部 AI 模型交互、归一化与评分融合.
+
+对外唯一入口：recognize(images, health_groups, ...) -> RecognitionResult。
+传输函数（get_api_key / encode_image_to_base64 / build_system_prompt /
+call_api / call_api_with_fallback）是文档化内部 seam：供 research 评测
+（eval_model.py 等）与管道自身测试使用，页面不应直接接触。
+"""
 
 import base64
 import io
@@ -7,6 +13,8 @@ import logging
 import os
 import re
 import time
+from dataclasses import dataclass
+from typing import Optional
 
 import requests
 import streamlit as st
@@ -21,22 +29,25 @@ from utils.score import (
 
 logger = logging.getLogger("ai-food-scanner")
 
-# 最近一次 API 失败分类（供扫描页适老提示：auth / network / parse / busy / generic）
-_last_api_error: dict = {"code": None, "msg": ""}
+
+class ApiError(Exception):
+    """API 调用失败（传输层内部 seam 用），携带机器可读错误分类.
+
+    kind ∈ {auth, network, busy, parse, generic}
+    """
+
+    def __init__(self, kind: str, msg: str = ""):
+        super().__init__(msg)
+        self.kind = kind
+        self.msg = msg
 
 
-def get_last_api_error() -> dict:
-    """返回最近一次 call_api 失败信息（浅拷贝）."""
-    return dict(_last_api_error)
+@dataclass
+class RecognitionResult:
+    """识别管道返回值：成功 result 为 Scan Result dict；失败 error_kind 为分类."""
 
-
-def _set_last_api_error(code: str | None, msg: str = "") -> None:
-    _last_api_error["code"] = code
-    _last_api_error["msg"] = msg or ""
-
-
-def clear_last_api_error() -> None:
-    _set_last_api_error(None, "")
+    result: Optional[dict] = None
+    error_kind: Optional[str] = None  # auth/network/busy/parse/json/generic
 
 
 # MiMo Token Plan - 新加坡集群
@@ -151,7 +162,7 @@ def build_system_prompt(groups):
         "- advice: 针对以下人群的一句话建议，使用固定句式：" + group_str + "。"
         "例如：普通人群可适量食用，建议保持均衡饮食；糖尿病患者请注意控制摄入量，具体请咨询医生或营养师。"
         "只输出一句，禁止医学疗效词。\n"
-        "- nutrition_nrv: **可选**。当用户额外提供了营养成分表图片时，从中提取各成分。**第一步先识别计量基准**：标签标的是\"每100克\"（basis=\"per_100g\"）还是\"每份/每袋\"（basis=\"per_serving\"，并给出 serving_size 克数）。然后按基准提取：钠/脂肪给 NRV%（每日推荐摄入量百分比，整数，如 {\"钠\": {\"nrv\": 20}}）；糖/反式脂肪/饱和脂肪给绝对含量 g（如 {\"糖\": {\"g\": 12}}）。结构示例：{\"basis\": \"per_100g\", \"钠\": {\"nrv\": 20}, \"糖\": {\"g\": 12}, \"脂肪\": {\"nrv\": 10}, \"反式脂肪\": {\"g\": 0}, \"饱和脂肪\": {\"g\": 5}}。只取这些键，其余（能量/蛋白质/碳水化合物等）忽略。**没有营养成分表图片则不输出该字段**。\n\n"
+        '- nutrition_nrv: **可选**。当用户额外提供了营养成分表图片时，从中提取各成分。**第一步先识别计量基准**：标签标的是"每100克"（basis="per_100g"）还是"每份/每袋"（basis="per_serving"，并给出 serving_size 克数）。然后按基准提取：钠/脂肪给 NRV%（每日推荐摄入量百分比，整数，如 {"钠": {"nrv": 20}}）；糖/反式脂肪/饱和脂肪给绝对含量 g（如 {"糖": {"g": 12}}）。结构示例：{"basis": "per_100g", "钠": {"nrv": 20}, "糖": {"g": 12}, "脂肪": {"nrv": 10}, "反式脂肪": {"g": 0}, "饱和脂肪": {"g": 5}}。只取这些键，其余（能量/蛋白质/碳水化合物等）忽略。**没有营养成分表图片则不输出该字段**。\n\n'
         "## 强制规则（两类产品都适用）\n"
         "- product_name **必须中文**，英文产品名翻译成中文或填'该产品'\n"
         "- **先完整 OCR 配料表原文到 ocr_text，再从 ocr_text 提取 ingredients/additives；ingredients 中的每一项必须能在 ocr_text 中找到对应文字**\n"
@@ -209,20 +220,23 @@ def call_api(
     - 错误提示使用用户友好文案，不直接展示 resp.text
     - 原始错误信息仅写入日志（v0.7.2 起不再在 UI 折叠区展示，防泄露）
     - silent=True：不 st.error（用于 fallback 中间步，由外层统一提示）
+
+    失败时抛出 ApiError（kind: auth/network/busy/parse/generic）——
+    本函数是内部 seam，页面请走 recognize()。
     """
 
-    def _err(msg, detail="", code: str = "generic"):
-        """统一错误提示；detail 仅写入日志，不在 UI 展示（防泄露 resp.text）.
+    def _fail(msg, detail="", code: str = "generic"):
+        """统一失败处理：非 silent 时展示友好文案，然后抛出 ApiError.
 
         安全说明：
         - resp.text 可能包含上游服务返回的请求 ID / 鉴权细节，不可信；
         - 用户侧只看 msg（友好文案），detail 只进 logger，便于事后排查。
         """
-        _set_last_api_error(code, msg)
         if not silent:
             st.error(msg)
         if detail:
             logger.error(f"API错误详情: {detail}")
+        raise ApiError(code, msg)
 
     # Agnes 用 Authorization: Bearer 鑑權，MiMo 用 api-key；两者不通用
     if url == AGNES_API_URL:
@@ -264,7 +278,6 @@ def call_api(
     }
 
     # 日志：记录请求开始
-    clear_last_api_error()
     img_size_kb = sum(len(b) for b in image_items) / 1024
     logger.info(
         f"API调用开始: model={model}, 图片数量={len(image_items)}, "
@@ -287,12 +300,11 @@ def call_api(
                 continue
             elapsed = time.time() - start_time
             logger.error(f"API调用失败: 超时, 总耗时={elapsed:.2f}s")
-            _err(
+            _fail(
                 "识别服务暂时不可用，请稍后重试。",
                 f"Timeout after 30s, attempts={attempt}",
                 code="network",
             )
-            return None
         except requests.exceptions.RequestException as e:
             # 连接错误/网络异常，可重试
             logger.warning(f"API网络错误: attempt={attempt}, error={str(e)[:200]}")
@@ -301,12 +313,11 @@ def call_api(
                 continue
             elapsed = time.time() - start_time
             logger.error(f"API调用失败: 网络错误, 总耗时={elapsed:.2f}s")
-            _err(
+            _fail(
                 "网络连接失败，请检查网络后重试。",
                 str(e)[:1000],
                 code="network",
             )
-            return None
 
         # 收到 HTTP 响应
         elapsed = time.time() - start_time
@@ -316,17 +327,15 @@ def call_api(
                 logger.info(
                     f"API调用成功: status=200, 耗时={elapsed:.2f}s, 响应长度={len(content)}"
                 )
-                clear_last_api_error()
                 return content
             except (KeyError, IndexError, json.JSONDecodeError) as e:
                 # 响应内容解析失败：不重试（重试也不会变好）
                 logger.error(f"API响应解析失败: error={str(e)[:200]}")
-                _err(
+                _fail(
                     "识别结果解析失败，请重试。",
                     f"Parse error: {e}\n{resp.text[:1000]}",
                     code="parse",
                 )
-                return None
 
         # 4xx 客户端错误：不重试（密钥无效 / 限流 / 请求格式错误等）
         if 400 <= resp.status_code < 500:
@@ -347,10 +356,9 @@ def call_api(
                 # 400 / 405 / 406 等：请求异常，不是密钥问题
                 user_msg = "请求异常，请稍后重试或更换图片。"
                 err_code = "generic"
-            _err(
+            _fail(
                 user_msg, f"HTTP {resp.status_code}\n{resp.text[:1000]}", code=err_code
             )
-            return None
 
         # 5xx 服务端错误：可重试
         logger.warning(
@@ -361,86 +369,111 @@ def call_api(
             continue
         # 最后一次仍失败
         logger.error(f"API调用失败: 服务端错误, 总耗时={elapsed:.2f}s")
-        _err(
+        _fail(
             "识别服务暂时不可用，请稍后重试。",
             f"HTTP {resp.status_code}\n{resp.text[:1000]}",
             code="network",
         )
-        return None
 
-    return None
+    raise ApiError("network", "识别服务暂时不可用，请稍后重试。")
+
+
+def _call_with_fallback(
+    api_key,
+    image_b64,
+    system_prompt,
+    agnes_key=None,
+    prefer_primary: str = "",
+):
+    """内部编排：先主后备，返回 (raw, error_kind).
+
+    默认主模型是 MiMo，备用是 Agnes。prefer_primary="agnes" 或环境变量
+    PRIMARY_PROVIDER=agnes 时以 Agnes 为主（失败降级 MiMo）。
+    成功：raw 非 None，error_kind=None；失败：raw=None，error_kind 为分类。
+    本函数不触碰 Streamlit（页面请走 recognize()）。
+    """
+    use_agnes_primary = prefer_primary == "agnes" or (
+        os.getenv("PRIMARY_PROVIDER", "").lower() == "agnes"
+    )
+    if use_agnes_primary and agnes_key:
+        logger.info("使用 Agnes 作为主识别模型")
+        try:
+            raw = call_api(
+                agnes_key,
+                image_b64,
+                system_prompt,
+                url=AGNES_API_URL,
+                model=AGNES_MODEL_NAME,
+                silent=True,
+            )
+        except ApiError as e:
+            raw, err_kind = None, e.kind
+        else:
+            if raw:
+                return raw, None
+            raw, err_kind = None, "network"
+        if api_key:
+            logger.warning("Agnes 调用失败，降级到 MiMo")
+            try:
+                raw = call_api(api_key, image_b64, system_prompt, silent=True)
+            except ApiError as e:
+                return None, e.kind
+            if raw:
+                return raw, None
+            return None, err_kind or "network"
+        return None, err_kind or "network"
+
+    try:
+        raw = call_api(api_key, image_b64, system_prompt, silent=True)
+    except ApiError as e:
+        raw, err_kind = None, e.kind
+    else:
+        if raw:
+            return raw, None
+        raw, err_kind = None, "network"
+
+    if agnes_key:
+        logger.warning("MiMo 调用失败，降级到 Agnes 备用模型")
+        try:
+            raw = call_api(
+                agnes_key,
+                image_b64,
+                system_prompt,
+                url=AGNES_API_URL,
+                model=AGNES_MODEL_NAME,
+                silent=True,
+            )
+        except ApiError as e:
+            return None, e.kind
+        if raw:
+            return raw, None
+        return None, err_kind or "network"
+    return None, err_kind or "network"
 
 
 def call_api_with_fallback(mimo_key, image_b64, system_prompt, agnes_key=None):
-    """先调用主模型，失败时降级到备用模型.
+    """先调用主模型，失败时降级到备用模型（内部 seam，research 评测用）.
 
     默认主模型是 MiMo，备用是 Agnes。
     可通过环境变量 PRIMARY_PROVIDER=agnes 切换主模型为 Agnes，
     方便对比不同模型对同一配料表的识别效果。
-    中间失败 silent，最终失败只弹一次友好错误（避免 401+超时连环 st.error）。
+    成功返回模型文本；全部失败返回 None（并展示一次友好错误）。
     """
-    use_agnes_primary = os.getenv("PRIMARY_PROVIDER", "").lower() == "agnes"
-    clear_last_api_error()
-
-    def _finalize_failure():
-        err = get_last_api_error()
-        code = err.get("code") or "network"
-        msg = err.get("msg") or "识别服务暂时不可用，请稍后重试。"
-        if code == "auth":
-            msg = (
-                "识别密钥无效或未配置（MiMo/Agnes）。"
-                "请在服务器环境变量中更新 MIMO_API_KEY 后重试；"
-                "这与照片清晰度无关。"
-            )
-        elif code == "network":
-            msg = "识别服务连不上或超时，请检查网络后重试。照片本身可能没问题。"
-        st.error(msg)
-        return None
-
-    if use_agnes_primary and agnes_key:
-        logger.info("使用 Agnes 作为主识别模型")
-        raw = call_api(
-            agnes_key,
-            image_b64,
-            system_prompt,
-            url=AGNES_API_URL,
-            model=AGNES_MODEL_NAME,
-            silent=True,
-        )
-        if raw:
-            return raw
-        if mimo_key:
-            logger.warning("Agnes 调用失败，降级到 MiMo")
-            st.toast("备用识别服务未返回结果，已切换主服务", icon="🔄")
-            raw = call_api(mimo_key, image_b64, system_prompt, silent=True)
-            if raw:
-                return raw
-        return _finalize_failure()
-
-    raw = call_api(mimo_key, image_b64, system_prompt, silent=bool(agnes_key))
+    raw, kind = _call_with_fallback(
+        mimo_key, image_b64, system_prompt, agnes_key=agnes_key
+    )
     if raw:
         return raw
-    if agnes_key:
-        logger.warning("MiMo 调用失败，降级到 Agnes 备用模型")
-        # 主服务 401 时不要提示「繁忙」，避免误导
-        if get_last_api_error().get("code") == "auth":
-            st.toast("主识别密钥无效，尝试备用服务…", icon="🔑")
-        else:
-            st.toast("主识别服务繁忙，已自动切换备用服务", icon="🔄")
-        raw = call_api(
-            agnes_key,
-            image_b64,
-            system_prompt,
-            url=AGNES_API_URL,
-            model=AGNES_MODEL_NAME,
-            silent=True,
+    if kind == "auth":
+        st.error(
+            "识别密钥无效或未配置（MiMo/Agnes）。"
+            "请在服务器环境变量中更新 MIMO_API_KEY 后重试；"
+            "这与照片清晰度无关。"
         )
-        if raw:
-            return raw
-        return _finalize_failure()
-    # 无备用时 call_api 已非 silent 弹过错；若 silent 路径需补一条
-    if get_last_api_error().get("code"):
-        return _finalize_failure()
+    elif kind == "network":
+        st.error("识别服务连不上或超时，请检查网络后重试。照片本身可能没问题。")
+    else:
+        st.error("识别服务暂时不可用，请稍后重试。")
     return None
 
 
@@ -898,9 +931,7 @@ def parse_result(raw, health_groups=None):
         if isinstance(nrv, dict) and nrv:
             from utils.score import compute_score_from_nutrition
 
-            nutrition_score = compute_score_from_nutrition(
-                nrv, health_groups or []
-            )
+            nutrition_score = compute_score_from_nutrition(nrv, health_groups or [])
             result["nutrition_score"] = nutrition_score
             food_score = result.get("score")
             if isinstance(food_score, (int, float)):
@@ -913,3 +944,56 @@ def parse_result(raw, health_groups=None):
             advice = _generate_advice(health_groups)
         result["advice"] = advice
     return result
+
+
+def recognize(images, health_groups=None, *, on_stage=None, prefer_primary: str = ""):
+    """识别管道（Recognition Pipeline）唯一入口：图片 → Scan Result 或失败分类.
+
+    参数：
+        images: 1-2 个图片文件对象列表（配料表图 + 可选营养成分表图）
+        health_groups: 人群标签（如 ["糖尿病", "高血压"]），影响评分与建议文案
+        on_stage: 可选进度回调 on_stage(stage: str)，
+                  stage ∈ {upload, analyze, score, done}（页面用于 st.status）
+        prefer_primary: "agnes" 时以 Agnes 为主模型（失败降级 MiMo）；
+                        默认空串 = MiMo 主、Agnes 备（环境变量 PRIMARY_PROVIDER 亦可切换）
+
+    返回：
+        RecognitionResult：
+        - 成功 result=Scan Result dict（含 score/additives/nutrition_nrv 等），error_kind=None
+        - 失败 result=None，error_kind ∈ {auth, network, busy, parse, json, generic}
+
+    本函数不触碰 Streamlit 状态与历史记录；副作用（add_history / session 写入 /
+    页面路由）由调用方页面负责。
+    """
+    _stage = on_stage or (lambda s: None)
+
+    _stage("upload")
+    api_key = get_api_key()
+    if not api_key:
+        return RecognitionResult(None, "auth")
+
+    image_b64 = [encode_image_to_base64(img) for img in (images or [])]
+    if not image_b64:
+        return RecognitionResult(None, "generic")
+
+    _stage("analyze")
+    system_prompt = build_system_prompt(health_groups or [])
+    agnes_key = os.getenv("AGNES_API_KEY", "")
+    raw, kind = _call_with_fallback(
+        api_key,
+        image_b64,
+        system_prompt,
+        agnes_key=agnes_key,
+        prefer_primary=prefer_primary,
+    )
+    if raw is None:
+        return RecognitionResult(None, kind or "network")
+
+    _stage("score")
+    normalized = normalize_model_output(raw)
+    result = parse_result(normalized, health_groups=health_groups)
+    if result is None:
+        return RecognitionResult(None, "json")
+
+    _stage("done")
+    return RecognitionResult(result, None)
