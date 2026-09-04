@@ -1,5 +1,19 @@
 # 变更日志
 
+## v0.10.39 - 2026-09-04
+
+### 存储后端可插拔：HistoryStore JSON/SQLite（历史记录收纳）
+
+延续 v0.10.38 审计批次的地基，落地 P2「存储可插拔」的最小实现（验证期不发版新功能，仅基础设施替换）：
+
+- `utils/history.py` 重构：抽取 `HistoryBase`（共享 add/recent/clear），现有 `HistoryStore`（JSON 后端）行为不变；新增 `SqliteHistoryStore`（sqlite3，`data/history.db`，事务 + busy_timeout 保证并发安全，无全量 JSON 重写）
+- 工厂 `_make_store()`：`HISTORY_BACKEND=sqlite` 环境变量切换（默认 `json`，行为完全不变）；`data/*.db` 已在 .gitignore 覆盖
+- 双通道（summary/full）顺序、50 条截断、逐条删除、清空、会话隔离与 JSON 后端完全对齐
+- **测试**：新增 `tests/test_history_sqlite.py` 5 项（顺序/截断/删除越界/add 双通道/会话隔离），284 项全绿；Playwright 冒烟在 sqlite 后端下全链路通过（`smoke test passed`）
+
+详见 ADR-0002 seam 与 `CONTEXT.md` 历史记录术语。
+
+
 ## v0.10.38 - 2026-09-04
 
 ### 迭代体检落地：安全 / 性能 / 可观测（审计后立项批次）

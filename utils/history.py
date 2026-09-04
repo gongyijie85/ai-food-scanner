@@ -50,12 +50,46 @@ def _load_list(name: str, session_id: str):
         return []
 
 
-class HistoryStore:
-    """按会话隔离的双通道历史存储（summary 摘要 + full 完整快照）.
+class HistoryBase:
+    """双通道历史存储基类：共享 add / recent 逻辑，子类实现读写（JSON/SQLite）."""
+
+    def recent(self, n: int = 3):
+        """返回最近 n 条摘要记录."""
+        return self.load_summary()[:n]
+
+    def add(self, result, default_engine="未知"):
+        """识别成功后保存一条摘要记录 + 完整快照（隐私保护，不存图片）."""
+        from utils.result_presentation import build_result_presentation
+
+        pres = build_result_presentation(result if isinstance(result, dict) else {})
+        needs = pres.tone in ("caution", "danger") or pres.recognition_state in (
+            "partial",
+            "unconfirmed",
+        )
+        record = {
+            "timestamp": datetime.now().isoformat(timespec="seconds"),
+            "product_name": result.get("product_name", "未知"),
+            "score": result.get("score", 0),
+            "type": str(result.get("type", "food")),
+            "additives_count": len(result.get("additives", [])),
+            "engine": result.get("engine", default_engine),
+            "needs_attention": needs,
+            "attention_tone": pres.tone,
+            "recognition_state": pres.recognition_state,
+        }
+        self.save_summary(record)
+        self.save_full(result)
+
+    def clear(self):
+        """清除双通道全部缓存（JSON 实现清 st.cache；SQLite 实现无 op）."""
+        _load_list.clear()
+
+
+class HistoryStore(HistoryBase):
+    """按会话隔离的双通道历史存储（summary 摘要 + full 完整快照）.JSON 后端.
 
     session_id 固定传入时读写固定会话；为 None 时代表「当前浏览器会话」，
-    每次操作实时解析，便于测试中切换会话。当前仅 JSON 一种存储，
-    本类即未来切换存储（如 SQLite）的接缝。
+    每次操作实时解析，便于测试中切换会话。
     """
 
     def __init__(self, session_id: str | None = None):
@@ -105,33 +139,6 @@ class HistoryStore:
             # 写入失败不阻断主流程；超时视为并发竞争，静默忽略
             pass
 
-    def recent(self, n: int = 3):
-        """返回最近 n 条摘要记录."""
-        return self.load_summary()[:n]
-
-    def add(self, result, default_engine="未知"):
-        """识别成功后保存一条摘要记录 + 完整快照（隐私保护，不存图片）."""
-        from utils.result_presentation import build_result_presentation
-
-        pres = build_result_presentation(result if isinstance(result, dict) else {})
-        needs = pres.tone in ("caution", "danger") or pres.recognition_state in (
-            "partial",
-            "unconfirmed",
-        )
-        record = {
-            "timestamp": datetime.now().isoformat(timespec="seconds"),
-            "product_name": result.get("product_name", "未知"),
-            "score": result.get("score", 0),
-            "type": str(result.get("type", "food")),
-            "additives_count": len(result.get("additives", [])),
-            "engine": result.get("engine", default_engine),
-            "needs_attention": needs,
-            "attention_tone": pres.tone,
-            "recognition_state": pres.recognition_state,
-        }
-        self.save_summary(record)
-        self.save_full(result)
-
     def delete_at(self, index: int) -> bool:
         """删除指定索引的记录（summary + full 联动），返回是否成功."""
         for name in ("summary", "full"):
@@ -171,8 +178,163 @@ class HistoryStore:
         _load_list.clear()
 
 
-# 模块级共享存储实例（当前会话），以下函数为历史稳定接口，委托给 HistoryStore
-_store = HistoryStore()
+class SqliteHistoryStore(HistoryBase):
+    """按会话隔离的双通道历史存储（summary 摘要 + full 完整快照）.SQLite 后端.
+
+    与 JSON 后端接口一致（load_*/save_*/delete_at/clear_all/recent/add），
+    使用 data/history.db（受 .gitignore data/*.db 保护）；事务保证原子性，
+    无全量 JSON 重写，适合多线程/多进程并发写入场景。
+    """
+
+    _CHANNEL_TABLES = {"summary": "history_summary", "full": "history_full"}
+
+    def __init__(self, session_id: str | None = None, db_path: str | None = None):
+        self._fixed_session_id = session_id
+        self._db_path = db_path or os.path.join(_DATA_DIR, "history.db")
+
+    def _sid(self) -> str:
+        return (
+            self._fixed_session_id
+            if self._fixed_session_id is not None
+            else _get_session_id()
+        )
+
+    def _connect(self):
+        import sqlite3
+
+        os.makedirs(_DATA_DIR, exist_ok=True)
+        conn = sqlite3.connect(self._db_path, timeout=5)
+        conn.execute("PRAGMA busy_timeout=5000")
+        return conn
+
+    def _ensure_tables(self, conn) -> None:
+        for table in self._CHANNEL_TABLES.values():
+            conn.execute(
+                f"CREATE TABLE IF NOT EXISTS {table} ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                "session TEXT NOT NULL,"
+                "payload TEXT NOT NULL,"
+                "ts TEXT NOT NULL)"
+            )
+            conn.execute(
+                f"CREATE INDEX IF NOT EXISTS idx_{table}_session ON {table}(session, id)"
+            )
+
+    def load_summary(self):
+        """读取本会话的摘要历史记录，返回 list[dict]."""
+        return self._load_channel("summary")
+
+    def load_full(self):
+        """读取本会话的完整历史快照."""
+        return self._load_channel("full")
+
+    def _load_channel(self, name: str) -> list:
+        table = self._CHANNEL_TABLES[name]
+        conn = self._connect()
+        try:
+            self._ensure_tables(conn)
+            rows = conn.execute(
+                f"SELECT payload FROM {table} WHERE session=? ORDER BY id DESC LIMIT ?",
+                (self._sid(), 50),
+            ).fetchall()
+            out = []
+            for (payload,) in rows:
+                try:
+                    item = json.loads(payload)
+                    if isinstance(item, dict):
+                        out.append(item)
+                except json.JSONDecodeError:
+                    continue
+            return out
+        except Exception:
+            return []
+        finally:
+            conn.close()
+
+    def save_summary(self, record):
+        self._save_channel("summary", record, _HISTORY_MAX)
+
+    def save_full(self, result):
+        self._save_channel("full", result, _HISTORY_FULL_MAX)
+
+    def _save_channel(self, name: str, item, max_items: int):
+        table = self._CHANNEL_TABLES[name]
+        conn = self._connect()
+        try:
+            self._ensure_tables(conn)
+            ts = datetime.now().isoformat(timespec="seconds")
+            payload = json.dumps(item, ensure_ascii=False)
+            conn.execute(
+                f"INSERT INTO {table} (session, payload, ts) VALUES (?, ?, ?)",
+                (self._sid(), payload, ts),
+            )
+            # 截断：仅保留最近 max_items 条（按 id 逆序）
+            conn.execute(
+                f"DELETE FROM {table} WHERE session=? AND id NOT IN ("
+                f"SELECT id FROM {table} WHERE session=? ORDER BY id DESC LIMIT ?)",
+                (self._sid(), self._sid(), max_items),
+            )
+            conn.commit()
+        except Exception:
+            pass
+        finally:
+            conn.close()
+
+    def delete_at(self, index: int) -> bool:
+        """删除指定索引的记录（summary + full 联动），返回是否成功."""
+        ok = True
+        for name in ("summary", "full"):
+            table = self._CHANNEL_TABLES[name]
+            conn = self._connect()
+            try:
+                self._ensure_tables(conn)
+                rows = conn.execute(
+                    f"SELECT id FROM {table} WHERE session=? ORDER BY id DESC LIMIT 1 OFFSET ?",
+                    (self._sid(), index),
+                ).fetchone()
+                if rows:
+                    conn.execute(
+                        f"DELETE FROM {table} WHERE session=? AND id=?",
+                        (self._sid(), rows[0]),
+                    )
+                    conn.commit()
+                else:
+                    ok = False
+            except Exception:
+                ok = False
+            finally:
+                conn.close()
+        return ok
+
+    def clear_all(self) -> None:
+        """清空本会话全部历史（双通道表行）."""
+        conn = self._connect()
+        try:
+            self._ensure_tables(conn)
+            for table in self._CHANNEL_TABLES.values():
+                conn.execute(f"DELETE FROM {table} WHERE session=?", (self._sid(),))
+            conn.commit()
+        except Exception:
+            pass
+        finally:
+            conn.close()
+
+    def clear(self):
+        """SQLite 无需显式清缓存."""
+        pass
+
+
+# ---------- 存储后端工厂（HISTORY_BACKEND=json|sqlite，默认 json 行为不变） ----------
+
+
+def _make_store():
+    if os.getenv("HISTORY_BACKEND", "json").strip().lower() == "sqlite":
+        return SqliteHistoryStore()
+    return HistoryStore()
+
+
+# 模块级共享存储实例（当前会话），以下函数为历史稳定接口，委托给当前后端
+_store = _make_store()
 
 
 def load_history():
