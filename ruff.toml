@@ -1,0 +1,11 @@
+# Ruff lint 配置（与项目既有 flake8 通过口径一致）
+line-length = 88
+exclude = [
+    ".venv",
+    "__pycache__",
+    "tests/",
+    "scripts/",
+    "data/",
+]
+
+lint.ignore = ["E402", "E711", "B008"]

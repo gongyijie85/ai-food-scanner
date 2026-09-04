@@ -14,6 +14,7 @@ import os
 from datetime import datetime
 
 import streamlit as st
+from filelock import FileLock, Timeout
 
 from utils.data import _DATA_DIR
 
@@ -85,17 +86,23 @@ class HistoryStore:
 
     def _save_channel(self, name: str, item, max_items: int):
         """追加 item 到指定通道并截断到最近 max_items 条，随后清除本会话缓存."""
+        path = _channel_path(name, self._sid())
+        lock = FileLock(f"{path}.lock", timeout=5)
         try:
-            items = _load_list(name, self._sid())
-            items = [item] + list(items)
-            items = items[:max_items]
-            os.makedirs(_DATA_DIR, exist_ok=True)  # 兜底确保 data 目录存在
-            with open(_channel_path(name, self._sid()), "w", encoding="utf-8") as f:
-                json.dump(items, f, ensure_ascii=False, indent=2)
+            with lock:
+                items = _load_list(name, self._sid())
+                items = [item] + list(items)
+                items = items[:max_items]
+                os.makedirs(_DATA_DIR, exist_ok=True)  # 兜底确保 data 目录存在
+                # 原子写入：先写临时文件再替换
+                tmp = f"{path}.tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(items, f, ensure_ascii=False, indent=2)
+                os.replace(tmp, path)
             # 写入后清除本会话缓存，确保展示侧立即刷新
             _load_list.clear(name, self._sid())
-        except OSError:
-            # 写入失败不阻断主流程
+        except (OSError, Timeout):
+            # 写入失败不阻断主流程；超时视为并发竞争，静默忽略
             pass
 
     def recent(self, n: int = 3):
@@ -124,6 +131,40 @@ class HistoryStore:
         }
         self.save_summary(record)
         self.save_full(result)
+
+    def delete_at(self, index: int) -> bool:
+        """删除指定索引的记录（summary + full 联动），返回是否成功."""
+        for name in ("summary", "full"):
+            path = _channel_path(name, self._sid())
+            lock = FileLock(f"{path}.lock", timeout=5)
+            try:
+                with lock:
+                    items = _load_list(name, self._sid())
+                    if 0 <= index < len(items):
+                        items.pop(index)
+                        os.makedirs(_DATA_DIR, exist_ok=True)
+                        tmp = f"{path}.tmp"
+                        with open(tmp, "w", encoding="utf-8") as f:
+                            json.dump(items, f, ensure_ascii=False, indent=2)
+                        os.replace(tmp, path)
+                _load_list.clear(name, self._sid())
+            except (OSError, Timeout):
+                return False
+        return True
+
+    def clear_all(self) -> None:
+        """清空本会话全部历史（双通道文件+缓存）."""
+        for name in ("summary", "full"):
+            path = _channel_path(name, self._sid())
+            lock = FileLock(f"{path}.lock", timeout=5)
+            try:
+                with lock:
+                    if os.path.exists(path):
+                        os.remove(path)
+                _load_list.clear(name, self._sid())
+            except (OSError, Timeout):
+                pass
+        _load_list.clear()
 
     def clear(self):
         """清除双通道全部缓存（供 app.py 演示模式重置；行为等同旧版 .clear()）."""
@@ -168,6 +209,16 @@ load_history_full.clear = _store.clear
 def save_history_full(result):
     """保存完整识别结果快照到当前会话，最多 _HISTORY_FULL_MAX 条."""
     _store.save_full(result)
+
+
+def delete_history_at(index: int) -> bool:
+    """删除本会话指定索引的历史记录."""
+    return _store.delete_at(index)
+
+
+def clear_all_history() -> None:
+    """清空本会话全部历史记录."""
+    _store.clear_all()
 
 
 def add_history(result, default_engine="未知"):

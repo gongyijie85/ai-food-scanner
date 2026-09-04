@@ -99,7 +99,7 @@ def render_history_page():
             st.info("没有匹配的记录")
         return
 
-    # 历史列表：整行可点击按钮
+    # 历史列表：整行可点击按钮 + 每行删除
     for idx, item in filtered:
         status_class, status_text, bar_color = history_band_for_item(item)
         ts = format_scan_time(item.get("timestamp", ""))
@@ -124,19 +124,40 @@ def render_history_page():
             f"<div class='history-row-btn-marker {status_class}'></div>",
             unsafe_allow_html=True,
         )
-        if st.button(
-            label,
-            key=f"hist_btn_{idx}",
-            width="stretch",
-        ):
-            from utils.app_state import (
-                set_detail_fallback_record,
-                set_selected_history_index,
-            )
+        c1, c2 = st.columns([5, 1])
+        with c1:
+            if st.button(
+                label,
+                key=f"hist_btn_{idx}",
+                width="stretch",
+            ):
+                from utils.app_state import (
+                    set_detail_fallback_record,
+                    set_selected_history_index,
+                )
 
-            set_selected_history_index(idx)
-            set_detail_fallback_record(item)
-            switch_page("detail")
+                set_selected_history_index(idx)
+                set_detail_fallback_record(item)
+                switch_page("detail")
+        with c2:
+            if st.button("删除", key=f"hist_del_{idx}", help="删除这条记录"):
+                from utils.history import delete_history_at
+
+                if delete_history_at(idx):
+                    st.toast("已删除")
+                    st.rerun()
+
+    # 隐私：清空本会话全部历史
+    if history:
+        st.divider()
+        with st.expander("隐私与数据", expanded=False):
+            st.caption("历史记录仅保存在本浏览器会话，关闭或清空后无法恢复。")
+            if st.button("清空本会话全部历史", key="hist_clear_all", width="stretch"):
+                from utils.history import clear_all_history
+
+                clear_all_history()
+                st.toast("已清空")
+                st.rerun()
 
 
 def render_detail_page():
@@ -269,3 +290,10 @@ def render_detail_page():
 
                 set_last_share_summary(summary)
                 st.toast("已生成摘要，可复制后发给家人：" + summary[:40] + "…")
+        if 0 <= idx < len(full_records):
+            if st.button("删除这条记录", key="detail_delete", width="stretch"):
+                from utils.history import delete_history_at
+
+                if delete_history_at(idx):
+                    st.toast("已删除")
+                    switch_page("history")

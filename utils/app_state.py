@@ -235,6 +235,17 @@ def get_history_session_id(session=None) -> str:
     return str(sid)
 
 
+# ---------- 扫描限流 ----------
+
+
+def get_last_scan_ts(session=None) -> float:
+    return float(_session(session).get("_last_scan_ts", 0) or 0)
+
+
+def set_last_scan_ts(ts: float, session=None) -> None:
+    _session(session)["_last_scan_ts"] = float(ts)
+
+
 # ---------- 档案页清空触发（跨 rerun 一次性信号） ----------
 
 

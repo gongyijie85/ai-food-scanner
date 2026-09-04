@@ -32,12 +32,28 @@ def _scan_common_setup():
     return groups, uploader_key, nutrition_key
 
 
+SCAN_COOLDOWN_S = 10
+
+
 def _scan_validate_and_recognize(uploaded, groups, nutrition_uploaded=None):
     """校验图片并调用 API 识别，成功后跳转结果页.
 
     nutrition_uploaded 为可选第二张营养成分表图片；未提供时仅按单张配料表识别。
     API 密钥缺失由 recognize() 返回 error_kind="auth" 处理（页面渲染 fail block）。
     """
+    import time as _time
+
+    from utils.app_state import get_last_scan_ts, set_last_scan_ts
+
+    # 限流：10s 内重复点击直接拦截，避免刷 API 额度
+    now = _time.time()
+    last = get_last_scan_ts()
+    if last and now - last < SCAN_COOLDOWN_S:
+        wait = int(SCAN_COOLDOWN_S - (now - last) + 1)
+        st.warning(f"操作太频繁，请 {wait} 秒后再试（避免重复扣费）")
+        st.stop()
+    set_last_scan_ts(now)
+
     if uploaded.size > 5 * 1024 * 1024:
         st.error("图片超过 5MB，请选择更小的图片或截图后重试")
         st.stop()

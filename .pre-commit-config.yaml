@@ -1,0 +1,28 @@
+# 预提交钩子：密钥泄露 + 基础质量门禁
+# 安装: pip install pre-commit && pre-commit install
+repos:
+  - repo: local
+    hooks:
+      - id: no-secrets
+        name: 🔒 密钥泄露扫描 (tp-/sk- / API_KEY)
+        entry: python scripts/hooks/check_secrets.py
+        language: system
+        stages: [commit]
+        pass_filenames: true
+      - id: no-env-commit
+        name: 🔒 禁止提交 .env / secrets.toml
+        entry: python scripts/hooks/check_env_not_staged.py
+        language: system
+        stages: [commit]
+        pass_filenames: false
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.6.9
+    hooks:
+      - id: ruff
+        args: [--fix]
+        exclude: ^(data/|tests/|scripts/local/)
+  - repo: https://github.com/psf/black
+    rev: 24.10.0
+    hooks:
+      - id: black
+        exclude: ^(data/|tests/)
