@@ -53,6 +53,38 @@ logging.basicConfig(
 )
 logger = logging.getLogger("ai-food-scanner")
 
+
+# ========== X-Request-ID 透传（可观测性） ==========
+import contextvars  # noqa: E402
+
+_request_id_var: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "request_id", default=""
+)
+
+
+class _RequestIdFilter(logging.Filter):
+    """把当前请求 ID 附加到日志记录（无则空串）."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        rid = _request_id_var.get()
+        record.request_id = rid
+        return True
+
+
+def _install_request_id_filter():
+    """安装日志 filter 到 root logger（幂等）."""
+    for h in logging.getLogger().handlers:
+        if any(isinstance(f, _RequestIdFilter) for f in h.filters):
+            return
+        h.addFilter(_RequestIdFilter())
+    if not logging.getLogger().handlers:
+        logging.basicConfig(
+            level=_log_level,
+            format="%(asctime)s [%(levelname)s] %(name)s [rid=%(request_id)s]: %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+
+
 # 本地优先使用项目根目录 .env（override=True）。
 # 默认 load_dotenv() 不会覆盖已有 OS 环境变量；本机若残留过期/错误的
 # MIMO_API_KEY（例如 IDE/其它工具注入的 tp-eyJ... JWT 形态），会把 .env 里
@@ -243,13 +275,28 @@ def main():
             "About": None,
         },
     )
-    # 移动端适配：声明 viewport，禁止缩放，适配手机浏览器
+    # 移动端适配：允许缩放以满足 WCAG 视障可访问性，上限 5 倍
     st.markdown(
-        '<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">',
         unsafe_allow_html=True,
     )
     inject_css()
     _preload_tts_voices()
+
+    # 可观测性：安装 request-id 日志 filter 并透传请求头
+    try:
+        from utils.metrics import set_sample_rate
+
+        _install_request_id_filter()
+        rid = str(st.context.headers.get("X-Request-ID", "") or "")[:64]
+        if rid:
+            _request_id_var.set(rid)
+        if str(st.context.headers.get("X-Demo-Event", "") or "").lower() == "on":
+            set_sample_rate(1)
+        elif os.getenv("EVENTS_ENABLED", "").strip() != "":
+            set_sample_rate(1)
+    except Exception:
+        pass
 
     # 检测设备类型并注入 CSS class，供 .device-mobile / .device-desktop 样式规则使用
     from utils.app_state import set_device_type

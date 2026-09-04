@@ -7,6 +7,7 @@ call_api / call_api_with_fallback）是文档化内部 seam：供 research 评�
 """
 
 import base64
+import hashlib
 import io
 import json
 import logging
@@ -21,6 +22,7 @@ import streamlit as st
 from PIL import Image
 
 from services.additive_matcher import _clean_name
+from utils.metrics import Timer, incr, track_event
 from utils.score import (
     _is_blocklisted,
     compute_score_from_additives,
@@ -51,29 +53,20 @@ class RecognitionResult:
     error_kind: Optional[str] = None  # auth/network/busy/parse/json/generic
 
 
-# MiMo Token Plan - 新加坡集群
-API_URL = "https://token-plan-sgp.xiaomimimo.com/v1/chat/completions"
-MODEL_NAME = "mimo-v2.5"
+# 识别结果去重缓存：同一图片+人群在 5min 内直接复用，避免重复扣费
+_RECOGNIZE_CACHE: dict[str, tuple[float, RecognitionResult]] = {}
+_RECOGNIZE_CACHE_TTL = 300  # 5min
 
-# Agnes 降級備用模型（僅在 MiMo 失敗時調用）
-# 2026-07-30 核實 https://www.agnes-ai.com/zh-Hans/docs/agnes-25-flash：
-# base URL 是 apihub（非 api）子域名，模型名是 agnes-2.5-flash（非 agnes-20-flash），
-# 鑑權需要 Authorization: Bearer（非 MiMo 用的 api-key），否則會拿到 401/404。
-AGNES_API_URL = "https://apihub.agnes-ai.com/v1/chat/completions"
-AGNES_MODEL_NAME = "agnes-2.5-flash"
-
-# 建议文案模板（降低模型随机性，统一兜底）
-# 键必须与 CONDITION_ITEMS 中的疾病名一致；"孕妇/儿童" 永不匹配（HEALTH_GROUPS 无此组合），已移除
-ADVICE_TEMPLATES = {
-    "default": "普通人群可适量食用，建议保持均衡饮食。",
-    "糖尿病": "糖尿病患者请注意控制摄入量，具体请咨询医生或营养师。",
-    "高血压": "高血压患者建议关注钠含量，具体请咨询医生或营养师。",
-    "脑梗/心血管": "脑梗/心血管人群建议低脂低盐饮食，具体请咨询医生或营养师。",
-    "减脂": "减脂人群建议关注糖分和脂肪含量，具体请咨询教练或营养师。",
-    "过敏": "过敏体质请仔细核对配料，具体请咨询医生。",
-    "儿童": "儿童请谨慎选择，具体请咨询医生或营养师。",
-    "孕妇": "孕妇请谨慎选择，具体请咨询医生或营养师。",
-}
+# 子模块拆分：prompt / 营养归一化（保持 api.py 为编排门面，兼容旧 import 路径）
+from utils.nutrition_normalizer import _normalize_nutrition_nrv
+from utils.prompt_builder import (
+    AGNES_API_URL,
+    AGNES_MODEL_NAME,
+    API_URL,
+    MODEL_NAME,
+    _generate_advice,
+    build_system_prompt,
+)
 
 
 def get_api_key():
@@ -132,73 +125,7 @@ def encode_image_to_base64(image_file, max_size=4000):
     return base64.b64encode(buf.getvalue()).decode("utf-8")
 
 
-def build_system_prompt(groups):
-    """构建 system 提示词：自动判断食品/保健品，单次 API 返回双模式 JSON."""
-    group_str = "、".join(groups) if groups else "普通人群"
-    return (
-        "你是食品/保健食品标签解读助手，专门为老年人解析中国境内销售的预包装食品和保健食品标签。"
-        "用户会上传一张标签图片（可能是普通食品配料表，也可能是保健食品标签）。"
-        "**第一步判断产品类型**：(1) 看到'蓝帽子'标志、'国食健字'/'国食健注'/'食健备'备案号、'保健食品'字样、'本品不能代替药物'等表述 → **supplement**（保健食品）"
-        "(2) 否则 → **food**（普通预包装食品）。"
-        "**第二步按类型返回 JSON**。必须返回合法 JSON，不要 Markdown 代码块，不要任何解释。\n\n"
-        "## type=supplement（保健食品）必填字段\n"
-        '- type: "supplement"\n'
-        "- product_name: 产品名称（**必须中文**），英文产品名翻译成中文或填'该产品'\n"
-        "- approval_no: 批准文号/备案号（如'国食健注 G20170479'、'食健备 G202537000369'），**未显示则填'未显示'**\n"
-        "- ingredients: 全部原料/配料成分（按包装原文顺序）\n"
-        "- functional_ingredients: 标志性成分/功效成分及含量（如'每100g含辅酶Q10 24g'、'每片含钙 150mg'）\n"
-        "- health_claims: 包装上写的保健功能（**严格按包装原文引用，不评价**），如'补充多种维生素和矿物质'、'有助于增强免疫力和抗氧化'\n"
-        "- suitable_for: 包装上的适宜人群（**严格按包装原文引用**），如'需要补充多种维生素和矿物质的成人'、'成人'\n"
-        "- unsuitable_for: 包装上的不适宜人群（**严格按包装原文引用**），如'17岁以下人群、孕妇、乳母'\n"
-        "- usage: 食用方法及食用量（**严格按包装原文引用**），如'每日1次，每次2片，口服'、'每日1次，每次1粒，口服'\n"
-        "- storage: 贮藏方法（按包装原文）\n"
-        "- shelf_life: 保质期\n"
-        "- summary: **30字以内**的事实摘要（如'成人多种维生素补充剂，每日2片'），**禁止评价、禁止推荐**\n\n"
-        "## type=food（普通预包装食品）必填字段\n"
-        '- type: "food"\n'
-        "- product_name: 产品名称（**必须中文**），英文产品名翻译成中文或填'该产品'，图片未显示则填'未知'\n"
-        "- ocr_text: 配料表区域图片中实际出现的**完整原始文字**（含标点、括号、添加量等），不得补全、不得推断、不得省略\n"
-        "- ingredients: 所有配料成分列表，**必须严格从 ocr_text 提取**，顺序与 ocr_text 一致。禁止把基础配料（水、饮用水、白砂糖、白糖、冰糖、红糖、食用盐、食盐、食用油、植物油、面粉、大米、淀粉、食品用香精、食用香精、香精、酵母、蜂蜜、麦芽糖浆、果葡糖浆、葡萄糖浆）列入 additives。\n"
-        "- additives: 只含 GB 2760 具体食品添加剂。**绝对不要**把基础配料、保健品辅料列入。每个添加剂必须含 name（字符串），可选 code（INS/E号，没有留空）。additives 必须是数组，无添加剂时传 []。**不要输出 level 字段，不要给 score 评分，风险等级由系统判定。**\n"
-        "- advice: 针对以下人群的一句话建议，使用固定句式：" + group_str + "。"
-        "例如：普通人群可适量食用，建议保持均衡饮食；糖尿病患者请注意控制摄入量，具体请咨询医生或营养师。"
-        "只输出一句，禁止医学疗效词。\n"
-        '- nutrition_nrv: **可选**。当用户额外提供了营养成分表图片时，从中提取各成分。**第一步先识别计量基准**：标签标的是"每100克"（basis="per_100g"）还是"每份/每袋"（basis="per_serving"，并给出 serving_size 克数）。然后按基准提取：钠/脂肪给 NRV%（每日推荐摄入量百分比，整数，如 {"钠": {"nrv": 20}}）；糖/反式脂肪/饱和脂肪给绝对含量 g（如 {"糖": {"g": 12}}）。结构示例：{"basis": "per_100g", "钠": {"nrv": 20}, "糖": {"g": 12}, "脂肪": {"nrv": 10}, "反式脂肪": {"g": 0}, "饱和脂肪": {"g": 5}}。只取这些键，其余（能量/蛋白质/碳水化合物等）忽略。**没有营养成分表图片则不输出该字段**。\n\n'
-        "## 强制规则（两类产品都适用）\n"
-        "- product_name **必须中文**，英文产品名翻译成中文或填'该产品'\n"
-        "- **先完整 OCR 配料表原文到 ocr_text，再从 ocr_text 提取 ingredients/additives；ingredients 中的每一项必须能在 ocr_text 中找到对应文字**\n"
-        "- **禁止根据产品类型、常识、宣传文案、营养成分表或'常见配方'推测配料**；禁止把'可能含有'当作配料返回；禁止把 ocr_text 中没有的文字加入 ingredients\n"
-        "- 所有引用包装的内容（health_claims/suitable_for/usage/ingredients/ocr_text）**严格按包装原文**，不评价、不推荐、不补全；看不清或缺失的字段宁可为空或'未显示'，也禁止编造\n"
-        "- 禁止任何医学疗效措辞：'治疗/疗效/降三高/防癌/增强免疫力+治愈'等\n"
-        "- 所有健康相关结论以'请咨询医生/药师/营养师'收尾\n"
-        "- **单图时只识别配料表区域的文字**：忽略图片中的风景、山水、人物、营销口号、产地故事、营养成分表、生产商信息等非配料表内容。若提供了多张图片，仅从最后一张营养成分表图中读取 nutrition_nrv，不混入配料表\n"
-        "- **必须定位'配料表'**：先找到包装上'配料表'三个字，只读取其后面连续的文字作为 ocr_text；不要把包装正面/背面的产品宣传语、广告语混入 ingredients\n"
-        "- **ocr_text 必须严格对应图片文字**：ingredients 和 additives 中的每一项都必须能在 ocr_text 中找到对应文字，找不到的必须丢弃，禁止用常见配方补全\n"
-        "- 返回必须是纯 JSON 对象，不要数组、不要 Markdown、不要注释\n\n"
-        "## 输出示例（仅供格式参考，不要返回多余说明）\n"
-        "### 普通食品示例\n"
-        '{"type":"food","product_name":"某牌苏打饼干",'
-        '"ocr_text":"配料：小麦粉、植物油、食用盐、碳酸氢钠、酵母。",'
-        '"ingredients":["小麦粉","植物油","食用盐","碳酸氢钠","酵母"],'
-        '"additives":[{"name":"碳酸氢钠","code":"500ii"}],'
-        '"advice":"普通人群可适量食用，建议保持均衡饮食。"}\n'
-        "### 保健食品示例\n"
-        '{"type":"supplement","product_name":"某牌鱼油软胶囊","approval_no":"国食健注G20251234",'
-        '"ingredients":["鱼油","明胶","甘油","纯化水"],'
-        '"functional_ingredients":["每100g含EPA 18g、DHA 12g"],'
-        '"health_claims":"辅助降血脂","suitable_for":"血脂偏高者","unsuitable_for":"少年儿童、孕妇、乳母",'
-        '"usage":"每日2次，每次1粒，口服","storage":"置阴凉干燥处","shelf_life":"24个月",'
-        '"summary":"鱼油软胶囊，每日2次每次1粒"}\n\n'
-        "## 反例：以下输出是严重错误，绝对禁止\n"
-        "错误示例：包装只写了'山楂、低聚果糖、浓缩苹果汁'，模型却返回'水、白砂糖、食用盐、柠檬酸'等包装中没有的成分。这种'补全'或'常见配方推断'必须杜绝。\n"
-        "错误示例：配料表只写了'山楂、低聚果糖、浓缩苹果汁'，模型却返回'白砂糖、饮用水、山梨糖醇、食用葡萄糖'等山楂制品常见配方。山楂制品常见配方不能作为推断依据，这种补全必须杜绝。\n\n"
-        "## 格式强制规则\n"
-        "- 必须返回纯 JSON 对象，不要 Markdown 代码块，不要任何解释。\n"
-        "- food 类型必须包含 ocr_text 字段。\n"
-        "- additives 数组中只允许出现 GB 2760 规定的食品添加剂名称，禁止出现食品原料、基础配料、保健品辅料。\n"
-        "- 同一添加剂只出现一次，不要重复。\n"
-        "- 不要输出 '未检出'、'无' 等文字，无添加剂时 additives 必须是空数组 []。\n"
-    )
+# build_system_prompt 已拆至 utils/prompt_builder.py（re-export 见顶部 import）
 
 
 def call_api(
@@ -291,11 +218,11 @@ def call_api(
     for attempt in range(1, max_attempts + 1):
         # 发起请求
         try:
-            # 视觉模型偶发 >30s；过短易把可用服务误判为失败
-            resp = requests.post(url, headers=headers, json=payload, timeout=60)
+            # 视觉模型偶发 >30s；超时设 45s 兼顾可用性与页面阻塞
+            resp = requests.post(url, headers=headers, json=payload, timeout=45)
         except requests.exceptions.Timeout:
             # 超时属于网络错误，可重试
-            logger.warning(f"API请求超时: attempt={attempt}, timeout=30s")
+            logger.warning(f"API请求超时: attempt={attempt}, timeout=45s")
             if attempt < max_attempts:
                 time.sleep(2**attempt)  # attempt=1→2秒，attempt=2→4秒
                 continue
@@ -303,7 +230,7 @@ def call_api(
             logger.error(f"API调用失败: 超时, 总耗时={elapsed:.2f}s")
             _fail(
                 "识别服务暂时不可用，请稍后重试。",
-                f"Timeout after 30s, attempts={attempt}",
+                f"Timeout after 45s, attempts={attempt}",
                 code="network",
             )
         except requests.exceptions.RequestException as e:
@@ -484,121 +411,13 @@ def call_api_with_fallback(mimo_key, image_b64, system_prompt, agnes_key=None):
     return None
 
 
-# 营养成分表键名归一化：模型可能返回 能量/蛋白质/碳水化合物 等别名，
-# 只保留评分需要的 钠/糖/脂肪/反式脂肪/饱和脂肪。别名映射到标准键。
-_NUTRITION_KEY_ALIASES = {
-    "钠": "钠",
-    "钠（na）": "钠",
-    "钠(na)": "钠",
-    "糖": "糖",
-    "糖（g）": "糖",
-    "糖(g)": "糖",
-    "脂肪": "脂肪",
-    "脂肪（g）": "脂肪",
-    "脂肪(g)": "脂肪",
-    "总脂肪": "脂肪",
-    "反式脂肪": "反式脂肪",
-    "反式脂肪酸": "反式脂肪",
-    "反式脂肪（酸）": "反式脂肪",
-    "饱和脂肪": "饱和脂肪",
-    "饱和脂肪酸": "饱和脂肪",
-}
+# 营养键名与归一化已拆至 utils/nutrition_normalizer.py（re-export 见顶部 import）
 
 
-def _pop_metric_value(val) -> tuple:
-    """从某指标的值提取 (数值, 单位kind).
-
-    支持：dict {"nrv": 20} / {"g": 3.6}；或平铺数字（视为 NRV%，旧结构兼容）。
-    返回 (float|None, 'nrv'|'g'|None)。
-    """
-    if isinstance(val, dict):
-        # NRV% 优先
-        if "nrv" in val:
-            try:
-                return float(val["nrv"]), "nrv"
-            except (TypeError, ValueError):
-                pass
-        if "g" in val:
-            try:
-                return float(val["g"]), "g"
-            except (TypeError, ValueError):
-                pass
-        return None, None
-    try:
-        return float(val), "nrv"
-    except (TypeError, ValueError):
-        return None, None
+# _pop_metric_value 已拆至 utils/nutrition_normalizer.py
 
 
-def _normalize_nutrition_nrv(data: dict) -> dict:
-    """把模型返回的 nutrition_nrv 归一化为 ADR-0001 标准结构.
-
-    识别计量基准（每100g / 每份），统一换算成 "每100g" 口径：
-    - 钠/脂肪：保留 NRV%（标签印好，不换算）
-    - 糖/反式脂肪/饱和脂肪：用换算后的 g/100g（无 NRV%）
-    输出结构：
-      {"basis": "per_serving"|"per_100g", "serving_size": float,
-       "钠": {"nrv": 20}, "糖": {"g": 12}, ...}
-    旧平铺数字（{"钠": 20}）兼容为 NRV%。非 dict 或非法值移除字段。
-    """
-    nrv = data.get("nutrition_nrv")
-    if not isinstance(nrv, dict) or not nrv:
-        data.pop("nutrition_nrv", None)
-        return data
-
-    # 读取计量基准元数据
-    basis = nrv.get("basis", nrv.get("basis_unit", "per_100g"))
-    serving_size = nrv.get("serving_size", nrv.get("serving_size_g"))
-    if basis not in ("per_100g", "per_serving"):
-        basis = "per_100g"
-    # 换算系数：per_serving→per_100g = 100/serving_size
-    scale = 1.0
-    if basis == "per_serving":
-        try:
-            serving_size = float(serving_size)
-            if serving_size <= 0:
-                serving_size = None
-            else:
-                scale = 100.0 / serving_size
-        except (TypeError, ValueError):
-            serving_size = None
-
-    cleaned: dict = {}
-    for raw_key, val in nrv.items():
-        if raw_key in ("basis", "basis_unit", "serving_size", "serving_size_g"):
-            continue
-        key = _NUTRITION_KEY_ALIASES.get(str(raw_key).strip().lower())
-        if not key:
-            continue
-        num, kind = _pop_metric_value(val)
-        if num is None:
-            continue
-        # 糖/反式脂肪/饱和脂肪：统一转成 g/100g（换算）
-        if key in ("糖", "反式脂肪", "饱和脂肪"):
-            fixed = num * scale if kind == "g" else num
-            # g/100g 合理范围 0-100
-            if 0 <= fixed <= 100:
-                cleaned[key] = {"g": round(fixed, 1)}
-        else:
-            # 钠/脂肪：NRV% 优先；g 时换算等价 NRV%% 由评分层处理
-            if kind == "nrv":
-                if 0 <= num <= 200:
-                    cleaned[key] = {"nrv": int(round(num))}
-            else:
-                fixed = num * scale
-                if 0 <= fixed <= 100:
-                    cleaned[key] = {"g": round(fixed, 1)}
-
-    out = {"basis": basis}
-    if serving_size is not None:
-        out["serving_size"] = serving_size
-    cleaned = {**out, **cleaned}
-
-    if [k for k in cleaned if k in ("钠", "糖", "脂肪", "反式脂肪", "饱和脂肪")]:
-        data["nutrition_nrv"] = cleaned
-    else:
-        data.pop("nutrition_nrv", None)
-    return data
+# _normalize_nutrition_nrv 已拆至 utils/nutrition_normalizer.py
 
 
 def _item_in_ocr_text(item: str, ocr_text: str) -> bool:
@@ -894,13 +713,7 @@ def normalize_model_output(raw: str) -> str:
     return json.dumps(data, ensure_ascii=False)
 
 
-def _generate_advice(health_groups):
-    """根据 health_groups 返回固定模板建议，降低模型随机性."""
-    groups = health_groups or []
-    matched = [g for g in groups if g in ADVICE_TEMPLATES]
-    if matched:
-        return " ".join(ADVICE_TEMPLATES[g] for g in matched)
-    return ADVICE_TEMPLATES["default"]
+# _generate_advice 已拆至 utils/prompt_builder.py
 
 
 def parse_result(raw, health_groups=None):
@@ -961,6 +774,16 @@ def rescore_result(result, health_groups=None):
     return result
 
 
+def _recognize_cache_key(image_b64, health_groups, prefer_primary: str) -> str:
+    h = hashlib.sha256()
+    for b in image_b64:
+        h.update(b[:2048].encode("utf-8"))
+        h.update(str(len(b)).encode())
+    h.update("|".join(sorted(health_groups or [])).encode("utf-8"))
+    h.update(prefer_primary.encode("utf-8"))
+    return h.hexdigest()[:32]
+
+
 def recognize(images, health_groups=None, *, on_stage=None, prefer_primary: str = ""):
     """识别管道（Recognition Pipeline）唯一入口：图片 → Scan Result 或失败分类.
 
@@ -991,25 +814,74 @@ def recognize(images, health_groups=None, *, on_stage=None, prefer_primary: str 
     if not image_b64:
         return RecognitionResult(None, "generic")
 
+    # 去重：同一图片+人群 5min 内直接复用，避免重复扣费与阻塞
+    cache_key = _recognize_cache_key(image_b64, health_groups or [], prefer_primary)
+    cached = _RECOGNIZE_CACHE.get(cache_key)
+    if cached:
+        ts, res = cached
+        if time.time() - ts < _RECOGNIZE_CACHE_TTL and res.result is not None:
+            logger.info(f"识别缓存命中: key={cache_key[:8]}...")
+            incr("recognize.cache_hit", 1)
+            _stage("analyze")
+            _stage("score")
+            _stage("done")
+            return res
+        elif time.time() - ts >= _RECOGNIZE_CACHE_TTL:
+            _RECOGNIZE_CACHE.pop(cache_key, None)
+
     _stage("analyze")
     system_prompt = build_system_prompt(health_groups or [])
     agnes_key = os.getenv("AGNES_API_KEY", "")
-    raw, kind = _call_with_fallback(
-        api_key,
-        image_b64,
-        system_prompt,
-        agnes_key=agnes_key,
-        prefer_primary=prefer_primary,
-        on_fallback=lambda: _stage("fallback"),
-    )
+    with Timer("recognize"):
+        raw, kind = _call_with_fallback(
+            api_key,
+            image_b64,
+            system_prompt,
+            agnes_key=agnes_key,
+            prefer_primary=prefer_primary,
+            on_fallback=lambda: (
+                incr("fallback.primary_to_secondary", 1),
+                _stage("fallback"),
+            ),
+        )
     if raw is None:
+        incr("recognize.fail", 1)
+        incr(f"recognize.kind.{kind or 'network'}", 1)
+        track_event(
+            "recognize",
+            {"outcome": "fail", "kind": (kind or "network"), "engine": "mimo"},
+        )
         return RecognitionResult(None, kind or "network")
 
     _stage("score")
     normalized = normalize_model_output(raw)
     result = parse_result(normalized, health_groups=health_groups)
     if result is None:
+        incr("recognize.fail", 1)
+        incr("recognize.kind.json", 1)
+        track_event("recognize", {"outcome": "fail", "kind": "json"})
         return RecognitionResult(None, "json")
 
     _stage("done")
-    return RecognitionResult(result, None)
+    out = RecognitionResult(result, None)
+    # 仅缓存成功结果；做 LRU 截断防内存膨胀
+    _RECOGNIZE_CACHE[cache_key] = (time.time(), out)
+    if len(_RECOGNIZE_CACHE) > 32:
+        oldest = min(_RECOGNIZE_CACHE, key=lambda k: _RECOGNIZE_CACHE[k][0])
+        _RECOGNIZE_CACHE.pop(oldest, None)
+    incr("recognize.success", 1)
+    track_event(
+        "recognize",
+        {
+            "outcome": "success",
+            "type": result.get("type", "food"),
+            "score": result.get("score"),
+            "engine": result.get("engine", "mimo"),
+        },
+    )
+    return out
+
+
+def clear_recognize_cache():
+    """测试辅助：清空识别去重缓存."""
+    _RECOGNIZE_CACHE.clear()

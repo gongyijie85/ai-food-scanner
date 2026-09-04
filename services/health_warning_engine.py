@@ -324,14 +324,18 @@ class HealthWarningEngine:
             return value
 
         def _group_sensitive(group: str, *keys: str) -> bool:
-            """人群是否对该营养键敏感（共享 NUTRITION_SENSITIVITY 映射）. """
+            """人群是否对该营养键敏感（共享 NUTRITION_SENSITIVITY 映射）."""
             return group in user_groups and any(
                 k in sensitivity_keys_for_group(group) for k in keys
             )
 
         # 高糖：糖尿病人群 + 糖 > 12g/100g（国标高糖阈值，共享常量 + 共享映射）
         sugar = _val("糖")
-        if sugar is not None and sugar > SUGAR_HIGH_G and _group_sensitive("糖尿病", "糖"):
+        if (
+            sugar is not None
+            and sugar > SUGAR_HIGH_G
+            and _group_sensitive("糖尿病", "糖")
+        ):
             warnings.append(
                 HealthWarning(
                     category="ingredient_risk",
@@ -372,9 +376,7 @@ class HealthWarningEngine:
         trans = _val("反式脂肪")
         if trans is not None and trans > TRANS_FAT_HIGH_G:
             severity = (
-                "high"
-                if _group_sensitive("脑梗/心血管", "反式脂肪")
-                else "medium"
+                "high" if _group_sensitive("脑梗/心血管", "反式脂肪") else "medium"
             )
             warnings.append(
                 HealthWarning(

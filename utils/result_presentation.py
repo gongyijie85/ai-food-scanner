@@ -148,9 +148,7 @@ def infer_recognition_state(result: dict | None) -> str:
     has_add = any(
         isinstance(a, dict) and str(a.get("name") or "").strip() for a in additives
     )
-    inferred = any(
-        isinstance(a, dict) and a.get("ai_inferred") for a in additives
-    )
+    inferred = any(isinstance(a, dict) and a.get("ai_inferred") for a in additives)
 
     if not ocr and not has_ings and not has_add:
         return "unconfirmed"
@@ -321,11 +319,7 @@ def build_result_presentation(
     display = short_product_name(full_name)
     additives = data.get("additives") or []
     is_supplement = str(data.get("type") or "").lower() == "supplement"
-    state = (
-        "complete"
-        if is_supplement
-        else infer_recognition_state(data)
-    )
+    state = "complete" if is_supplement else infer_recognition_state(data)
     # 保健食品：包装字段齐则 complete，否则 partial
     if is_supplement:
         has_any = any(
@@ -344,12 +338,7 @@ def build_result_presentation(
         tone_names, additives, state
     )
     # 仅有推断、无确认关注且识别完整时，降为 caution，禁止 soft all-clear
-    if (
-        state == "complete"
-        and not decisive_names
-        and inferred
-        and tone == "safe"
-    ):
+    if state == "complete" and not decisive_names and inferred and tone == "safe":
         tone, status_label, status_meaning, status_class = (
             "caution",
             "有待核对项",

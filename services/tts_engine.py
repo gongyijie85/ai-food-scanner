@@ -16,6 +16,23 @@ _CACHE_DIR = Path(tempfile.gettempdir()) / "ai_food_scanner_tts"
 _MAX_CHARS = 500  # 控制生成时长与体积
 
 
+_MAX_CACHED_FILES = 100
+
+
+def _evict_old_cache() -> None:
+    """LRU 清理：超过 _MAX_CACHED_FILES 时删除最旧的 mp3."""
+    try:
+        files = sorted(_CACHE_DIR.glob("*.mp3"), key=lambda p: p.stat().st_mtime)
+        while len(files) > _MAX_CACHED_FILES:
+            oldest = files.pop(0)
+            try:
+                oldest.unlink()
+            except OSError:
+                break
+    except OSError:
+        pass
+
+
 def _cache_path(text: str, voice: str) -> Path:
     _CACHE_DIR.mkdir(parents=True, exist_ok=True)
     key = hashlib.sha256(f"{voice}\n{text}".encode("utf-8")).hexdigest()[:32]
@@ -49,8 +66,14 @@ def synthesize_mp3(
     path = _cache_path(text, voice)
     try:
         if path.exists() and path.stat().st_size > 100:
+            # 命中时刷新 mtime 保持 LRU 活跃
+            try:
+                path.touch()
+            except OSError:
+                pass
             return path.read_bytes()
         asyncio.run(_edge_save(text, voice, path))
+        _evict_old_cache()
         if path.exists() and path.stat().st_size > 100:
             return path.read_bytes()
     except Exception as e:

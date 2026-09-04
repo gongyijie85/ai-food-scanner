@@ -58,11 +58,19 @@ def voice_control_panel(
         pass
 
     # 尝试生成更自然的 MP3（edge-tts；未安装时 synthesize_mp3 内部返回 None）
+    # 按文本哈希存入 session_state，避免结果页多组件/多次 rerun 重复合成（缓存命中仅读磁盘）
+    import hashlib
+
+    mp3_cache_key = "tts_mp3_" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
     audio_b64 = ""
     engine_label = "系统语音"
     try:
-        # 语速：edge 用 rate 字符串，浏览器用数字
-        mp3 = synthesize_mp3(text)
+        mp3 = st.session_state.get(mp3_cache_key) if text else None
+        if mp3 is None:
+            # 语速：edge 用 rate 字符串，浏览器用数字
+            mp3 = synthesize_mp3(text)
+            if mp3 and text:
+                st.session_state[mp3_cache_key] = mp3
         if mp3:
             audio_b64 = base64.b64encode(mp3).decode("ascii")
             engine_label = "自然女声"

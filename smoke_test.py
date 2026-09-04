@@ -103,10 +103,7 @@ def main():
                 el.inner_text()
                 for el in page.locator("[data-testid='stAlertContentError']").all()
             ]
-            texts += [
-                el.inner_text()
-                for el in page.locator(".scan-fail-card").all()
-            ]
+            texts += [el.inner_text() for el in page.locator(".scan-fail-card").all()]
             return texts
 
         # 1) 清晰配料表图片：应成功出现预览，无格式错误
@@ -131,8 +128,7 @@ def main():
         errors = _upload_and_errors(str(REPO_ROOT / "invalid.jpg"))
         lowered = [e.lower() for e in errors]
         assert any(
-            "格式" in e or "有效图片" in e or "jpg" in e or "png" in e
-            for e in lowered
+            "格式" in e or "有效图片" in e or "jpg" in e or "png" in e for e in lowered
         ), f"非图片文件应提示格式错误: {errors}"
         page.screenshot(
             path=str(ARTIFACTS_DIR / "smoke_scan_non_image.png"), full_page=True
