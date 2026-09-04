@@ -1,5 +1,14 @@
 # 变更日志
 
+## v0.10.40 - 2026-09-04
+
+### 埋点看板：事件聚合报告脚本（可观测性收尾）
+
+- `scripts/report_events.py`：聚合 `data/events.log` 输出文字报告（事件总数 / 识别成功率 / 失败分类 / fallback 率 / 平均耗时与分布 / 按日明细），纯函数 `aggregate_records()` 可测试；用法 `python scripts/report_events.py [--days N]`
+- `utils/api.py`：识别事件补充 `elapsed` 耗时字段；fallback 事件独立记录（`{"from":"mimo","to":"agnes"}`），报告可算主→备切换率
+- **测试**：新增 `tests/test_events_report.py` 4 项（成功/失败聚合、空样本、按日过滤、损坏行跳过），288 项全绿；pre-commit 全绿
+
+
 ## v0.10.39 - 2026-09-04
 
 ### 存储后端可插拔：HistoryStore JSON/SQLite（历史记录收纳）

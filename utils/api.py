@@ -832,24 +832,34 @@ def recognize(images, health_groups=None, *, on_stage=None, prefer_primary: str 
     _stage("analyze")
     system_prompt = build_system_prompt(health_groups or [])
     agnes_key = os.getenv("AGNES_API_KEY", "")
-    with Timer("recognize"):
+
+    def _on_fallback():
+        incr("fallback.primary_to_secondary", 1)
+        track_event("fallback", {"from": "mimo", "to": "agnes"})
+        _stage("fallback")
+
+    timer = Timer("recognize")
+    with timer:
         raw, kind = _call_with_fallback(
             api_key,
             image_b64,
             system_prompt,
             agnes_key=agnes_key,
             prefer_primary=prefer_primary,
-            on_fallback=lambda: (
-                incr("fallback.primary_to_secondary", 1),
-                _stage("fallback"),
-            ),
+            on_fallback=_on_fallback,
         )
+    elapsed = round(timer.elapsed, 2)
     if raw is None:
         incr("recognize.fail", 1)
         incr(f"recognize.kind.{kind or 'network'}", 1)
         track_event(
             "recognize",
-            {"outcome": "fail", "kind": (kind or "network"), "engine": "mimo"},
+            {
+                "outcome": "fail",
+                "kind": (kind or "network"),
+                "engine": "mimo",
+                "elapsed": elapsed,
+            },
         )
         return RecognitionResult(None, kind or "network")
 
@@ -859,7 +869,9 @@ def recognize(images, health_groups=None, *, on_stage=None, prefer_primary: str 
     if result is None:
         incr("recognize.fail", 1)
         incr("recognize.kind.json", 1)
-        track_event("recognize", {"outcome": "fail", "kind": "json"})
+        track_event(
+            "recognize", {"outcome": "fail", "kind": "json", "elapsed": elapsed}
+        )
         return RecognitionResult(None, "json")
 
     _stage("done")
@@ -877,6 +889,7 @@ def recognize(images, health_groups=None, *, on_stage=None, prefer_primary: str 
             "type": result.get("type", "food"),
             "score": result.get("score"),
             "engine": result.get("engine", "mimo"),
+            "elapsed": elapsed,
         },
     )
     return out

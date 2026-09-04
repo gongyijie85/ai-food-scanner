@@ -2,7 +2,7 @@
 
 > 老人打开手机，拍照配料表，**3 秒内语音读出**配料风险，帮助看懂包装上的添加剂。
 
-![版本](https://img.shields.io/badge/version-0.10.39-blue) ![Python](https://img.shields.io/badge/Python-3.13-green) ![Streamlit](https://img.shields.io/badge/Streamlit-1.61-red) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
+![版本](https://img.shields.io/badge/version-0.10.40-blue) ![Python](https://img.shields.io/badge/Python-3.13-green) ![Streamlit](https://img.shields.io/badge/Streamlit-1.61-red) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
 **公开体验地址**：https://gongyijie85-ai-food-scanner-app-w4mpmt.streamlit.app/
 
@@ -42,6 +42,7 @@
 
 ## 最新更新
 
+- **v0.10.40（2026-09-04）**：埋点看板（可观测收尾）。新增 `scripts/report_events.py` 聚合 `data/events.log`（成功率/失败分类/fallback 率/耗时分布/按日明细），识别事件补 `elapsed`、fallback 独立事件；`python scripts/report_events.py [--days N]` 出报告。pytest 288 项全绿。
 - **v0.10.39（2026-09-04）**：历史存储后端可插拔（P2 落地）。`HISTORY_BACKEND=sqlite` 启用 `SqliteHistoryStore`（`data/history.db`，事务 + 忙时锁，并发安全），默认仍为 JSON 行为不变；双通道/截断/删除/清空/会话隔离与 JSON 后端对齐。pytest 284 项 + 冒烟（sqlite 后端）全链路通过。
 - **v0.10.38（2026-09-04）**：迭代体检落地（安全 / 性能 / 可观测加固批次）。密钥治理（pre-commit 钩子 tp-/sk- 检测 + `.env` 禁截）；扫描 10s 限流 + 识别结果 5min 去重缓存（同图不重复扣费）；历史记录 filelock 原子写 + 逐条删除/清空入口 + 7 天过期清理脚本；XSS 静态回归门禁；viewport 放开缩放（WCAG）；CSS 移除 8 处 emotion hack + 状态色对比度 AA；`utils/api.py` 拆出 prompt_builder / nutrition_normalizer；轻量可观测（metrics 计数/耗时桶/事件日志，默认关闭，`EVENTS_ENABLED=1` 开启）+ X-Request-ID 日志透传；TTS 按文本 hash 缓存避免重复合成。pytest 279 项 + pre-commit 四钩子 + Playwright 冒烟全链路通过。
 - **v0.10.37（2026-08-16）**：架构加深（7 个深 Module/seam 落地，行为不变 + 修 2 个潜伏 bug）。识别管道收成 recognize() 单入口（ADR-0002，删除全局错误状态）；会话状态收进可注入 app_state 模块（两套档案 dict 合一）；结果分析统一 seam（修校正 score 陈旧与回放分叉）；健康规则单一事实来源；历史行标签统一；死代码清理；修复 app.py docstring 编译错误。pytest 271 项通过 + Playwright 冒烟全链路通过。
