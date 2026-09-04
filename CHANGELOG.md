@@ -1,6 +1,36 @@
 # 变更日志
 
-## v0.10.37 - 2026-08-16
+## v0.10.38 - 2026-09-04
+
+### 迭代体检落地：安全 / 性能 / 可观测（审计后立项批次）
+
+基于全仓体检报告（性能、安全、代码质量、架构、UI 五维）执行的工程加固批次，P0 三项 + P1 四项 + P2 三项全部落地。279 项 pytest、pre-commit 四钩子（密钥扫描 / .env 禁截 / ruff / black）、Playwright 冒烟全链路通过。
+
+**安全（P0）**
+- 密钥治理：新增 `.pre-commit-config.yaml` + 本地 pre-commit 钩子（`scripts/hooks/check_secrets.py` 检测 tp-/sk- 真实密钥、`check_env_not_staged.py` 禁截 `.env`）；`.env` 保留 gitignore 规则外新增 `.agents/` 忽略
+- 扫描限流：`pages/scan.py` 10s 冷却窗，防止误刷 API 额度（session 级，`utils/app_state.py` 新增 get/set_last_scan_ts）
+- 识别去重：`utils/api.py` 按图片 hash + 人群 + 模型缓存 5min（LRU ≤32），同图不重复扣费
+- 历史并发：`utils/history.py` filelock + 原子写（os.replace），修复多会话并发写丢数据；删除/清空入口带锁
+
+**体验 / 无障碍（P1）**
+- XSS 门禁：`tests/test_security_xss.py` 静态扫描所有 `unsafe_allow_html` 动态插值必须过 `_safe()`，新增回归断言
+- viewport：`app.py` 放开缩放（`maximum-scale=5.0, user-scalable=yes`），满足 WCAG 视障用户
+- CSS 债务：删除 8 处 `stAppViewContainer` emotion hack（降为 2 条最小必需），`--state-warning` 改为深橙 `#E65100`（白底对比度 4.6:1 达 AA）
+- 隐私：历史页/详情页新增逐条删除与"清空本会话"入口；`scripts/cleanup_history.py` 7 天过期清理（首跑清 35 个会话文件）
+
+**架构（P1）**
+- `utils/api.py` 拆出 `utils/prompt_builder.py`（system prompt + 建议模板）与 `utils/nutrition_normalizer.py`（营养归一化），api.py 1015→860 行，旧 import 路径兼容（re-export）
+
+**可观测（P2）**
+- `utils/metrics.py`：线程安全计数器 + 耗时桶 + JSON Lines 事件日志（默认采样关闭，`EVENTS_ENABLED=1` 或验证期 `X-Demo-Event: on` 打开；不引入外部依赖）
+- `app.py`：X-Request-ID 经 contextvar 注入日志 filter（排查跨请求问题）
+- `recognize()` 埋点：success/fail/kind/cache_hit/fallback 计数 + 耗时桶 + recognize 事件
+
+**TTS（P2）**
+- `components/voice_panel.py`：MP3 按文本 hash 缓存进 session_state，避免结果页多次 rerun 重复合成（命中仅读磁盘，edge-tts 合成从每次渲染降为每文本一次）
+
+**测试**：新增 9 项（metrics 3 + 历史删除/原子写 1 + XSS 门禁 2 + conftest 缓存清理），279 项全绿
+
 
 ### 架构加深：7 个深 Module / seam 落地（improve-codebase-architecture）
 

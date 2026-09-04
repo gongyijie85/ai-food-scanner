@@ -2,7 +2,7 @@
 
 > 老人打开手机，拍照配料表，**3 秒内语音读出**配料风险，帮助看懂包装上的添加剂。
 
-![版本](https://img.shields.io/badge/version-0.10.37-blue) ![Python](https://img.shields.io/badge/Python-3.13-green) ![Streamlit](https://img.shields.io/badge/Streamlit-1.61-red) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
+![版本](https://img.shields.io/badge/version-0.10.38-blue) ![Python](https://img.shields.io/badge/Python-3.13-green) ![Streamlit](https://img.shields.io/badge/Streamlit-1.61-red) ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
 **公开体验地址**：https://gongyijie85-ai-food-scanner-app-w4mpmt.streamlit.app/
 
@@ -42,6 +42,7 @@
 
 ## 最新更新
 
+- **v0.10.38（2026-09-04）**：迭代体检落地（安全 / 性能 / 可观测加固批次）。密钥治理（pre-commit 钩子 tp-/sk- 检测 + `.env` 禁截）；扫描 10s 限流 + 识别结果 5min 去重缓存（同图不重复扣费）；历史记录 filelock 原子写 + 逐条删除/清空入口 + 7 天过期清理脚本；XSS 静态回归门禁；viewport 放开缩放（WCAG）；CSS 移除 8 处 emotion hack + 状态色对比度 AA；`utils/api.py` 拆出 prompt_builder / nutrition_normalizer；轻量可观测（metrics 计数/耗时桶/事件日志，默认关闭，`EVENTS_ENABLED=1` 开启）+ X-Request-ID 日志透传；TTS 按文本 hash 缓存避免重复合成。pytest 279 项 + pre-commit 四钩子 + Playwright 冒烟全链路通过。
 - **v0.10.37（2026-08-16）**：架构加深（7 个深 Module/seam 落地，行为不变 + 修 2 个潜伏 bug）。识别管道收成 recognize() 单入口（ADR-0002，删除全局错误状态）；会话状态收进可注入 app_state 模块（两套档案 dict 合一）；结果分析统一 seam（修校正 score 陈旧与回放分叉）；健康规则单一事实来源；历史行标签统一；死代码清理；修复 app.py docstring 编译错误。pytest 271 项通过 + Playwright 冒烟全链路通过。
 - **v0.10.36（2026-08-14）**：评测工具补充 Q7 指标口径 + 修正 head 精度。`research/eval_model_spec.md` 为 CER / 项级召回 / head 精度 / tail 召回 / 衰减曲线给出精确公式、分母与边界；`research/eval_model.py` 将 head 精度按真 precision（TP/(TP+FP)）实现（原实现实为召回），抽纯函数 `compute_head_precision` 并新增 4 项测试。`pytest` 223 项通过。
 - **v0.10.35（2026-08-14）**：新增模型识别层评测工具（L3 基线）。`research/eval_model.py` 量化格式精读衰减（CER）、长尾召回（head/tail 分层），支持难度特征分档（OpenCV 可选）、逐图评测与报告生成；新增 GT 目录 `research/golden/`、spec、纯函数测试 `tests/test_eval.py`（不调真实 API）。
