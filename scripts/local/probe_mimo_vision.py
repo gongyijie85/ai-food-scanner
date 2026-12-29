@@ -1,4 +1,5 @@
 """Vision OCR smoke test using project .env (override OS env)."""
+
 from __future__ import annotations
 
 import base64

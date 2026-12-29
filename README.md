@@ -375,7 +375,9 @@ ai-food-scanner/
 
 ## License
 
-MIT License
+[MIT License](LICENSE)
+
+The MIT license covers original project source code. Third-party dependencies, source material, food-label images, standard-derived data, demo media, and external service/API outputs are subject to their own rights and terms; they are not relicensed by this notice.
 
 ---
 

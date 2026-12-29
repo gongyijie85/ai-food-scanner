@@ -1,4 +1,5 @@
 """SQLite 历史后端测试：与 JSON 后端接口对齐（存储后端可插拔）."""
+
 import tempfile
 
 from utils.history import SqliteHistoryStore

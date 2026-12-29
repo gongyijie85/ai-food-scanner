@@ -1,4 +1,5 @@
 """Compare env vs .env MiMo keys and probe all clusters/auth styles."""
+
 from __future__ import annotations
 
 import os
@@ -26,7 +27,9 @@ def probe(label: str, url: str, headers: dict, key_label: str) -> None:
     try:
         r = requests.post(url, headers=headers, json=payload, timeout=25)
         body = r.text[:220].replace("\n", " ")
-        print(f"{r.status_code:3d} | {key_label:12s} | {label:28s} | {url.split('//')[1].split('/')[0]:36s} | {body}")
+        print(
+            f"{r.status_code:3d} | {key_label:12s} | {label:28s} | {url.split('//')[1].split('/')[0]:36s} | {body}"
+        )
     except Exception as e:
         print(f"EXC | {key_label:12s} | {label:28s} | {type(e).__name__}: {e}")
 

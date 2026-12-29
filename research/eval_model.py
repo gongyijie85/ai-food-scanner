@@ -11,13 +11,12 @@
 用法：
     python research/eval_model.py [--limit N] [--features-only] [--report]
 """
+
 from __future__ import annotations
 
 import json
-import os
 import sys
-import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -41,10 +40,10 @@ DIFF_THRESHOLD_HARD = 70
 class DifficultyFeatures:
     """难度特征（由 OpenCV 提取或人工给出）."""
 
-    text_len: int = 0          # OCR 文本长度（字符数）
-    small_font_score: float = 0.0   # 小字号占比 0-100
-    glare_score: float = 0.0        # 反光占比 0-100
-    skew_score: float = 0.0         # 倾斜程度 0-100
+    text_len: int = 0  # OCR 文本长度（字符数）
+    small_font_score: float = 0.0  # 小字号占比 0-100
+    glare_score: float = 0.0  # 反光占比 0-100
+    skew_score: float = 0.0  # 倾斜程度 0-100
 
 
 def score_difficulty(features: DifficultyFeatures) -> float:
@@ -99,8 +98,8 @@ def _levenshtein(a: str, b: str) -> int:
         for j, cb in enumerate(b, 1):
             cur.append(
                 min(
-                    prev[j] + 1,      # 删除
-                    cur[j - 1] + 1,   # 插入
+                    prev[j] + 1,  # 删除
+                    cur[j - 1] + 1,  # 插入
                     prev[j - 1] + (0 if ca == cb else 1),  # 替换
                 )
             )
@@ -187,7 +186,7 @@ def extract_features(image_path: str) -> DifficultyFeatures:
 
 
 def _fallback_features(image_path: str, features: DifficultyFeatures) -> None:
-    """无 OpenCV 时的 Pillow 启发式回退（亮度 / 尺寸）. """
+    """无 OpenCV 时的 Pillow 启发式回退（亮度 / 尺寸）."""
     try:
         from PIL import Image, ImageStat
 
@@ -325,7 +324,7 @@ def _name_in_list(name: str, names: List[str]) -> bool:
 
 
 def _call_recognition(image_path: str) -> Tuple[str, List[str]]:
-    """调用真实 API 识别（复用 utils.api），返回 (ocr_text, additives). """
+    """调用真实 API 识别（复用 utils.api），返回 (ocr_text, additives)."""
     from dotenv import load_dotenv
 
     load_dotenv(_PROJECT_ROOT / ".env", override=True)
@@ -425,11 +424,13 @@ def _write_report(rows: List[Dict[str, Any]]) -> None:
         if not subset:
             continue
         cer = [r["cer"] for r in subset if r.get("cer") is not None]
-        hp = [r["head_precision"] for r in subset if r.get("head_precision") is not None]
+        hp = [
+            r["head_precision"] for r in subset if r.get("head_precision") is not None
+        ]
         tr = [r["tail_recall"] for r in subset if r.get("tail_recall") is not None]
-        cer_s = f"{sum(cer)/len(cer):.3f}" if cer else "-"
-        hp_s = f"{sum(hp)/len(hp):.3f}" if hp else "-"
-        tr_s = f"{sum(tr)/len(tr):.3f}" if tr else "-"
+        cer_s = f"{sum(cer) / len(cer):.3f}" if cer else "-"
+        hp_s = f"{sum(hp) / len(hp):.3f}" if hp else "-"
+        tr_s = f"{sum(tr) / len(tr):.3f}" if tr else "-"
         lines.append(f"| {level} | {len(subset)} | {cer_s} | {hp_s} | {tr_s} |")
     lines.append("")
     lines.append("## 逐图明细")
@@ -441,8 +442,8 @@ def _write_report(rows: List[Dict[str, Any]]) -> None:
         lines.append(
             f"| {r['name']} | {r['difficulty_auto_level']}"
             f"({r['difficulty_auto_score']:.0f}) | {r['difficulty_label']} | "
-            f"{r.get('cer','-')} | {r.get('head_precision','-')} | "
-            f"{r.get('tail_recall','-')} |"
+            f"{r.get('cer', '-')} | {r.get('head_precision', '-')} | "
+            f"{r.get('tail_recall', '-')} |"
         )
     lines.append("")
     lines.append("## 分层汇总")
@@ -450,13 +451,13 @@ def _write_report(rows: List[Dict[str, Any]]) -> None:
     lines.append("|----|------|----|")
     cer_vals = [r["cer"] for r in rows if r.get("has_gt") and r.get("cer") is not None]
     if cer_vals:
-        lines.append(f"| 全图 | 平均 CER | {sum(cer_vals)/len(cer_vals):.3f} |")
+        lines.append(f"| 全图 | 平均 CER | {sum(cer_vals) / len(cer_vals):.3f} |")
     hp = [r["head_precision"] for r in rows if r.get("head_precision") is not None]
     if hp:
-        lines.append(f"| head | 平均精度 | {sum(hp)/len(hp):.3f} |")
+        lines.append(f"| head | 平均精度 | {sum(hp) / len(hp):.3f} |")
     tr = [r["tail_recall"] for r in rows if r.get("tail_recall") is not None]
     if tr:
-        lines.append(f"| tail | 平均召回 | {sum(tr)/len(tr):.3f} |")
+        lines.append(f"| tail | 平均召回 | {sum(tr) / len(tr):.3f} |")
     REPORT_PATH.write_text("\n".join(lines), encoding="utf-8")
 
 

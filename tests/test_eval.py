@@ -39,9 +39,7 @@ class _EnumFakeMatcher:
     def match(self, name):
         class _R:
             status = (
-                self._Status.RATED
-                if name in self.LIBRARY
-                else self._Status.NOT_FOUND
+                self._Status.RATED if name in self.LIBRARY else self._Status.NOT_FOUND
             )
 
         return _R()
@@ -133,16 +131,14 @@ class TestComputeHeadPrecision:
         # pred_lib=[柠檬酸, 山梨酸钾]；TP=1、FP=1 → 0.5
         matcher = _FakeMatcher()
         assert (
-            compute_head_precision(["柠檬酸"], ["柠檬酸", "山梨酸钾"], matcher)
-            == 0.5
+            compute_head_precision(["柠檬酸"], ["柠檬酸", "山梨酸钾"], matcher) == 0.5
         )
 
     def test_ignores_predicted_out_of_library(self):
         # 预测含库外项（焦磷酸四钾），不进 head 精度分母
         matcher = _FakeMatcher()
         assert (
-            compute_head_precision(["柠檬酸"], ["柠檬酸", "焦磷酸四钾"], matcher)
-            == 1.0
+            compute_head_precision(["柠檬酸"], ["柠檬酸", "焦磷酸四钾"], matcher) == 1.0
         )
 
     def test_no_gt_head_returns_none(self):

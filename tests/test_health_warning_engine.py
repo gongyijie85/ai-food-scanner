@@ -185,9 +185,7 @@ class TestNutritionRisks:
         result = {"nutrition_nrv": {"反式脂肪": {"g": 1.2}}}
         w_general = engine._check_nutrition_risks(result, {"groups": []})
         assert any("反式脂肪" in w.title for w in w_general)
-        w_cardio = engine._check_nutrition_risks(
-            result, {"groups": ["脑梗/心血管"]}
-        )
+        w_cardio = engine._check_nutrition_risks(result, {"groups": ["脑梗/心血管"]})
         assert w_cardio[0].severity == "high"
 
     def test_trans_fat_zero_claim_no_warning(self):
@@ -200,9 +198,7 @@ class TestNutritionRisks:
         """心血管人群 + 饱和脂肪>0 提示"""
         engine = _engine()
         result = {"nutrition_nrv": {"饱和脂肪": {"g": 5}}}
-        warnings = engine._check_nutrition_risks(
-            result, {"groups": ["脑梗/心血管"]}
-        )
+        warnings = engine._check_nutrition_risks(result, {"groups": ["脑梗/心血管"]})
         assert any("饱和脂肪" in w.title for w in warnings)
 
     def test_analyze_includes_nutrition_risks(self):
