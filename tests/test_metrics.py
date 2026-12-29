@@ -1,4 +1,5 @@
 """可观测埋点测试：计数 / 耗时桶 / 事件文件写盘与采样开关."""
+
 import os
 import tempfile
 

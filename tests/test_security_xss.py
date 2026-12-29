@@ -1,6 +1,6 @@
 """安全回归：确保所有 unsafe_allow_html 的动态插值都经过 _safe 转义."""
+
 import pathlib
-import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ALLOW_STATIC_SNIPPETS = [
@@ -20,9 +20,22 @@ ALLOW_STATIC_SNIPPETS = [
     "content-card",
 ]
 
+
 def test_no_unsafe_dynamic_without_escape():
     # 仅检查：同一条 st.markdown(f\"...{var}...\") 且 var 为用户可控字段且未用 _safe 包裹
-    risky_vars = ["product_name", "product", "ingredient", "ocr_text", "ocr", "additive", "advice", "allerg", "drug", "user", "input"]
+    risky_vars = [
+        "product_name",
+        "product",
+        "ingredient",
+        "ocr_text",
+        "ocr",
+        "additive",
+        "advice",
+        "allerg",
+        "drug",
+        "user",
+        "input",
+    ]
     safe_tokens = ["_safe", "html.escape", "css_content"]
     offenders = []
     for p in ROOT.rglob("*.py"):
@@ -45,16 +58,26 @@ def test_no_unsafe_dynamic_without_escape():
             if not any(v in low for v in risky_vars):
                 continue
             # 白名单：纯 class 标记且变量为受控 status_class / bar_color
-            if "history-row-btn-marker" in ctx or "mobile-bottom-nav" in ctx or "status_class" in ctx:
+            if (
+                "history-row-btn-marker" in ctx
+                or "mobile-bottom-nav" in ctx
+                or "status_class" in ctx
+            ):
                 # 受控枚举，非用户输入
-                if not any(r in low for r in ["product_name", "ingredient", "ocr_text", "advice"]):
+                if not any(
+                    r in low
+                    for r in ["product_name", "ingredient", "ocr_text", "advice"]
+                ):
                     continue
-            offenders.append(f"{p.relative_to(ROOT)}:{i} -> {ctx[:160].replace(chr(10),'|')}")
+            offenders.append(
+                f"{p.relative_to(ROOT)}:{i} -> {ctx[:160].replace(chr(10), '|')}"
+            )
     assert not offenders, "发现未转义的动态 HTML 插值:\n" + "\n".join(offenders)
 
 
 def test_safe_escapes_html():
     from utils.security import _safe
-    assert _safe('<script>alert(1)</script>') == '&lt;script&gt;alert(1)&lt;/script&gt;'
-    assert _safe('a & b') == 'a &amp; b'
-    assert _safe('"quote"') == '&quot;quote&quot;'
+
+    assert _safe("<script>alert(1)</script>") == "&lt;script&gt;alert(1)&lt;/script&gt;"
+    assert _safe("a & b") == "a &amp; b"
+    assert _safe('"quote"') == "&quot;quote&quot;"

@@ -1,4 +1,5 @@
 """事件报告聚合纯函数测试."""
+
 import datetime
 
 from scripts.report_events import aggregate_records, filter_by_days, load_records
@@ -48,7 +49,9 @@ def test_filter_by_days_and_by_day():
 
 def test_load_records_skips_corrupt(tmp_path):
     p = tmp_path / "events.log"
-    p.write_text('{"ts":"a","event":"recognize"}\nnot-json\n{"bad": 1}\n', encoding="utf-8")
+    p.write_text(
+        '{"ts":"a","event":"recognize"}\nnot-json\n{"bad": 1}\n', encoding="utf-8"
+    )
     recs = load_records(p)
     assert len(recs) == 1
     assert recs[0]["event"] == "recognize"

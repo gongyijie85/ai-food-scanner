@@ -1,4 +1,5 @@
 """Probe MiMo SGP + Agnes against official docs (text-only)."""
+
 from __future__ import annotations
 
 import os
@@ -21,7 +22,9 @@ def mask(k: str) -> str:
     return f"{k[:6]}...{k[-4:]} (len={len(k)})"
 
 
-def probe(name: str, url: str, headers: dict, model: str, payload_extra: dict | None = None) -> None:
+def probe(
+    name: str, url: str, headers: dict, model: str, payload_extra: dict | None = None
+) -> None:
     payload = {
         "model": model,
         "messages": [{"role": "user", "content": "Reply with exactly: OK"}],
@@ -45,8 +48,14 @@ def main() -> int:
     print("---")
 
     h_mimo = {"api-key": MIMO_KEY, "Content-Type": "application/json"}
-    h_mimo_bearer = {"Authorization": f"Bearer {MIMO_KEY}", "Content-Type": "application/json"}
-    h_agnes = {"Authorization": f"Bearer {AGNES_KEY}", "Content-Type": "application/json"}
+    h_mimo_bearer = {
+        "Authorization": f"Bearer {MIMO_KEY}",
+        "Content-Type": "application/json",
+    }
+    h_agnes = {
+        "Authorization": f"Bearer {AGNES_KEY}",
+        "Content-Type": "application/json",
+    }
     h_agnes_apikey = {"api-key": AGNES_KEY, "Content-Type": "application/json"}
 
     if MIMO_KEY:

@@ -6,6 +6,7 @@
 
 用法：python scripts/local/probe_mimo_multimage.py
 """
+
 from __future__ import annotations
 
 import base64
@@ -71,7 +72,7 @@ def main() -> None:
                         "type": "text",
                         "text": (
                             "图1是配料表，图2是营养成分表。"
-                            '请分别提取，返回JSON：'
+                            "请分别提取，返回JSON："
                             '{"ingredients":"从图1提取","nutrition_nrv":{"钠":20,"糖":10,"脂肪":15}}'
                         ),
                     },

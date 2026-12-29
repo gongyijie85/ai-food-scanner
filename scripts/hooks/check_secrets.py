@@ -58,7 +58,9 @@ def main() -> int:
                 if any(a in hit or a in f for a in ALLOWLIST):
                     continue
                 # 跳过 example / doc 中带 "你的密钥"
-                if "你的密钥" in diff[max(0, m.start() - 30) : m.end() + 30]:
+                window_start = max(0, m.start() - 30)
+                window_end = m.end() + 30
+                if "你的密钥" in diff[window_start:window_end]:
                     continue
                 violations.append(f"{f}: {label} -> {hit}...")
     if violations:

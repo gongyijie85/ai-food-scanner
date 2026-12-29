@@ -29,16 +29,19 @@ class TestInferRecognitionState:
     def test_unconfirmed(self):
         assert (
             infer_recognition_state(
-                {"type": "food", "product_name": "x", "ingredients": [], "additives": []}
+                {
+                    "type": "food",
+                    "product_name": "x",
+                    "ingredients": [],
+                    "additives": [],
+                }
             )
             == "unconfirmed"
         )
 
     def test_partial_recovered(self):
         assert (
-            infer_recognition_state(
-                _food_complete(ingredients_recovered_from_ocr=True)
-            )
+            infer_recognition_state(_food_complete(ingredients_recovered_from_ocr=True))
             == "partial"
         )
 
